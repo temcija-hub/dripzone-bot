@@ -25,6 +25,7 @@ class AdminStates(StatesGroup):
     waiting_for_new_desc = State()
     waiting_for_add_key = State()
     waiting_for_add_name = State()
+    waiting_for_add_category = State()
     waiting_for_add_price = State()
     waiting_for_add_desc = State()
     waiting_for_add_photo = State()
@@ -542,25 +543,43 @@ async def save_new_desc(message: types.Message, state: FSMContext):
     
     await state.clear()
 
+# --- ДОДАВАННЯ НОВОГО ТОВАРУ З ВИБОРОМ КАТЕГОРІЇ ---
 @dp.callback_query(F.data == "adm_add_item")
 async def start_add_item(callback: types.CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
         return
-    await callback.message.answer("Введи унікальний системний ключ англійською (наприклад: <code>nike_shoes</code>):", parse_mode="HTML")
+    await callback.message.answer("Введи унікальний системний ключ англійською (наприклад: <code>cargo_pants</code>):", parse_mode="HTML")
     await state.set_state(AdminStates.waiting_for_add_key)
     await callback.answer()
 
 @dp.message(AdminStates.waiting_for_add_key)
 async def add_item_key(message: types.Message, state: FSMContext):
     await state.update_data(new_key=message.text.strip())
-    await message.answer("Введи назву товару (наприклад: <i>Кросівки Nike</i>):", parse_mode="HTML")
+    await message.answer("Введи назву товару (наприклад: <i>Штани Карго</i>):", parse_mode="HTML")
     await state.set_state(AdminStates.waiting_for_add_name)
 
 @dp.message(AdminStates.waiting_for_add_name)
 async def add_item_name(message: types.Message, state: FSMContext):
     await state.update_data(new_name=message.text)
-    await message.answer("Введи ціну товару (наприклад: <code>2500 грн</code>):", parse_mode="HTML")
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="👖 Штани", callback_data="addcat_pants")],
+            [InlineKeyboardButton(text="🧥 Кофти / Худі", callback_data="addcat_hoodies")],
+            [InlineKeyboardButton(text="👟 Кросівки", callback_data="addcat_sneakers")],
+            [InlineKeyboardButton(text="👕 Футболки", callback_data="addcat_tshirts")],
+            [InlineKeyboardButton(text="🕶 Аксесуари", callback_data="addcat_accessories")],
+        ]
+    )
+    await message.answer("Обери розділ каталогу для цієї речі:", reply_markup=keyboard)
+    await state.set_state(AdminStates.waiting_for_add_category)
+
+@dp.callback_query(AdminStates.waiting_for_add_category, F.data.startswith("addcat_"))
+async def add_item_category(callback: types.CallbackQuery, state: FSMContext):
+    cat = callback.data.split("_")[1]
+    await state.update_data(new_category=cat)
+    await callback.message.edit_text("Введи ціну товару (наприклад: <code>2500 грн</code>):", parse_mode="HTML")
     await state.set_state(AdminStates.waiting_for_add_price)
+    await callback.answer()
 
 @dp.message(AdminStates.waiting_for_add_price)
 async def add_item_price(message: types.Message, state: FSMContext):
@@ -583,12 +602,12 @@ async def add_item_photo(message: types.Message, state: FSMContext):
     PRODUCTS[key] = {
         "name": data.get("new_name"),
         "price": data.get("new_price"),
-        "category": "hoodies",
+        "category": data.get("new_category"),
         "desc": data.get("new_desc"),
         "file_id": photo_file_id
     }
     
-    await message.answer("✅ Новий товар успішно додано до каталогу!", reply_markup=get_reply_keyboard(message.from_user.id))
+    await message.answer("✅ Новий товар успішно додано до обраного розділу каталогу!", reply_markup=get_reply_keyboard(message.from_user.id))
     await state.clear()
 
 @dp.callback_query(F.data == "admin_back")
