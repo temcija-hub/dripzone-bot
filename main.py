@@ -6,7 +6,6 @@ import re
 import sqlite3
 import threading
 import time
-import urllib.parse
 import urllib.request
 from aiogram import Bot, Dispatcher, F, types
 from aiogram.filters import Command
@@ -19,9 +18,146 @@ from flask import Flask
 BOT_TOKEN = os.getenv("BOT_TOKEN", "8889115088:AAE9c82-FDe1DoSczwUboBwn5-EtajpfKwY")
 GSHEET_WEBHOOK_URL = os.getenv("GSHEET_WEBHOOK_URL", "").strip()
 ADMIN_ID = 2125409043
+MENU_VERSION = 2
+RESTART_ID = "release_1"  # Поменяй значение (например на "release_2"), чтобы разослать уведомление об обновлении
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
+
+TEXTS = {
+    "uk": {
+        "choose_lang": "Оберіть мову / Выберите язык:",
+        "lang_saved": "✅ Мову змінено на <b>Українську</b>.",
+        "menu_updated": "🔄 Меню оновлено.",
+        "restart_notify": "🔄 Ми оновили бота! Натисніть /start або користуйтесь меню — ваш чат і профіль збережено.",
+        "welcome": "Вітаємо у <b>DripZone</b>! 🔥\nОбирай стильний одяг та оформлюй замовлення в кілька кліків.",
+        "main_menu": "Головне меню DripZone:",
+        "btn_catalog": "🛍 Каталог",
+        "btn_cart": "🛒 Кошик",
+        "btn_profile": "👤 Профіль",
+        "btn_sizes": "📏 Розміри",
+        "btn_reviews": "⭐ Відгуки",
+        "btn_manager": "📞 З'вязок з менеджером",
+        "btn_admin": "⚙️ Адмін-панель",
+        "cat_title": "Обери категорію товарів:",
+        "cat_pants": "👖 Штани",
+        "cat_hoodies": "🧥 Кофти / Худі",
+        "cat_sneakers": "👟 Кросівки",
+        "cat_tshirts": "👕 Футболки",
+        "cat_accessories": "🕶 Аксесуари",
+        "cat_header_pants": "👖 Штани в наявності:",
+        "cat_header_hoodies": "🧥 Кофти та худі в наявності:",
+        "cat_header_sneakers": "👟 Кросівки в наявності:",
+        "cat_header_tshirts": "👕 Футболки в наявності:",
+        "cat_header_accessories": "🕶 Аксесуари в наявності:",
+        "cat_header_default": "📦 Товари:",
+        "btn_back_cats": "⬅️ Назад до категорій",
+        "btn_back_catalog": "⬅️ До каталогу",
+        "btn_back_home": "⬅️ Головне меню",
+        "btn_buy": "🛒 Купити (Додати в кошик)",
+        "item_not_found": "Товар не знайдено!",
+        "added_to_cart": "✅ Товар «{name}» додано до кошика!",
+        "cart_empty": "🛒 Ваш кошик наразі порожній.",
+        "cart_header": "🛒 <b>Ваш кошик:</b>\n\n",
+        "cart_total": "\n💵 <b>Загальна сума:</b> {total} грн",
+        "btn_checkout": "✅ Оформити замовлення",
+        "btn_clear_cart": "🗑 Очистити кошик",
+        "cart_cleared": "🛒 Ваш кошик очищено.",
+        "checkout_empty_alert": "Кошик порожній!",
+        "checkout_done_alert": "Замовлення успішно відправлено!",
+        "buyer_order_done": (
+            "✅ <b>Замовлення успішно оформлено!</b>\n\n"
+            "📋 <b>Що робити далі:</b>\n"
+            "1. Наш менеджер вже отримав список товарів і скоро напише вам.\n"
+            "2. Або ви можете самі написати йому напряму для швидкого оформлення доставки:\n"
+            "👉 Посилання на менеджера: @Armenhik_gang"
+        ),
+        "btn_write_manager": "✍️ Написати менеджеру",
+        "sizes_text": "📏 Таблиця розмірів:\n\nS, M, L, XL — уточнюйте детальні заміри у менеджера.",
+        "reviews_text": "⭐ Усі реальні відгуки про наш магазин читайте у нашому каналі:",
+        "btn_open_reviews": "🔗 Перейти до відгуків",
+        "manager_text": "📩 З питань замовлень та наявності звертайтесь до менеджера:",
+        "profile_not_set": "не вказано",
+        "profile_text": (
+            "👤 <b>Ваш профіль DripZone</b>\n\n"
+            "• Ім'я: <b>{name}</b>\n"
+            "• Username: {username}\n"
+            "• ID: <code>{user_id}</code>\n"
+            "• Товарів у кошику: <b>{cart_count}</b>\n"
+            "• Оформлених замовлень: <b>{orders_count}</b>"
+        ),
+        "btn_go_cart": "🛒 Перейти до кошика",
+        "btn_change_lang": "🌐 Змінити мову / Сменить язык",
+    },
+    "ru": {
+        "choose_lang": "Выберите язык / Оберіть мову:",
+        "lang_saved": "✅ Язык изменён на <b>Русский</b>.",
+        "menu_updated": "🔄 Меню обновлено.",
+        "restart_notify": "🔄 Мы обновили бота! Нажмите /start или пользуйтесь меню — ваш чат и профиль сохранены.",
+        "welcome": "Добро пожаловать в <b>DripZone</b>! 🔥\nВыбирай стильную одежду и оформляй заказ в пару кликов.",
+        "main_menu": "Главное меню DripZone:",
+        "btn_catalog": "🛍 Каталог",
+        "btn_cart": "🛒 Корзина",
+        "btn_profile": "👤 Профиль",
+        "btn_sizes": "📏 Размеры",
+        "btn_reviews": "⭐ Отзывы",
+        "btn_manager": "📞 Связь с менеджером",
+        "btn_admin": "⚙️ Админ-панель",
+        "cat_title": "Выбери категорию товаров:",
+        "cat_pants": "👖 Штаны",
+        "cat_hoodies": "🧥 Кофты / Худи",
+        "cat_sneakers": "👟 Кроссовки",
+        "cat_tshirts": "👕 Футболки",
+        "cat_accessories": "🕶 Аксессуары",
+        "cat_header_pants": "👖 Штаны в наличии:",
+        "cat_header_hoodies": "🧥 Кофты и худи в наличии:",
+        "cat_header_sneakers": "👟 Кроссовки в наличии:",
+        "cat_header_tshirts": "👕 Футболки в наличии:",
+        "cat_header_accessories": "🕶 Аксессуары в наличии:",
+        "cat_header_default": "📦 Товары:",
+        "btn_back_cats": "⬅️ Назад к категориям",
+        "btn_back_catalog": "⬅️ В каталог",
+        "btn_back_home": "⬅️ Главное меню",
+        "btn_buy": "🛒 Купить (Добавить в корзину)",
+        "item_not_found": "Товар не найден!",
+        "added_to_cart": "✅ Товар «{name}» добавлен в корзину!",
+        "cart_empty": "🛒 Ваша корзина пока пуста.",
+        "cart_header": "🛒 <b>Ваша корзина:</b>\n\n",
+        "cart_total": "\n💵 <b>Итоговая сумма:</b> {total} грн",
+        "btn_checkout": "✅ Оформить заказ",
+        "btn_clear_cart": "🗑 Очистить корзину",
+        "cart_cleared": "🛒 Ваша корзина очищена.",
+        "checkout_empty_alert": "Корзина пуста!",
+        "checkout_done_alert": "Заказ успешно отправлен!",
+        "buyer_order_done": (
+            "✅ <b>Заказ успешно оформлен!</b>\n\n"
+            "📋 <b>Что делать дальше:</b>\n"
+            "1. Наш менеджер уже получил список товаров и скоро напишет вам.\n"
+            "2. Или вы можете сами написать ему напрямую для быстрого оформления доставки:\n"
+            "👉 Ссылка на менеджера: @Armenhik_gang"
+        ),
+        "btn_write_manager": "✍️ Написать менеджеру",
+        "sizes_text": "📏 Размерная сетка:\n\nS, M, L, XL — уточняйте точные замеры у менеджера.",
+        "reviews_text": "⭐ Все реальные отзывы о нашем магазине читайте в нашем канале:",
+        "btn_open_reviews": "🔗 Перейти к отзывам",
+        "manager_text": "📩 По вопросам заказов и наличия обращайтесь к менеджеру:",
+        "profile_not_set": "не указан",
+        "profile_text": (
+            "👤 <b>Ваш профиль DripZone</b>\n\n"
+            "• Имя: <b>{name}</b>\n"
+            "• Username: {username}\n"
+            "• ID: <code>{user_id}</code>\n"
+            "• Товаров в корзине: <b>{cart_count}</b>\n"
+            "• Оформленных заказов: <b>{orders_count}</b>"
+        ),
+        "btn_go_cart": "🛒 Перейти в корзину",
+        "btn_change_lang": "🌐 Сменить язык / Змінити мову",
+    },
+}
+
+def t(lang: str, key: str) -> str:
+    lang_dict = TEXTS.get(lang, TEXTS["uk"])
+    return lang_dict.get(key, TEXTS["uk"].get(key, key))
 
 class AdminStates(StatesGroup):
     waiting_for_new_price = State()
@@ -38,9 +174,18 @@ def init_db():
     cursor = conn.cursor()
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
-            user_id INTEGER PRIMARY KEY
+            user_id INTEGER PRIMARY KEY,
+            lang TEXT,
+            menu_ver INTEGER DEFAULT 0
         )
     """)
+    cursor.execute("PRAGMA table_info(users)")
+    columns = [col[1] for col in cursor.fetchall()]
+    if "lang" not in columns:
+        cursor.execute("ALTER TABLE users ADD COLUMN lang TEXT")
+    if "menu_ver" not in columns:
+        cursor.execute("ALTER TABLE users ADD COLUMN menu_ver INTEGER DEFAULT 0")
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS cart (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -55,6 +200,12 @@ def init_db():
             order_id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
             item_name TEXT
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT
         )
     """)
     conn.commit()
@@ -81,58 +232,228 @@ def _post_to_gsheet(payload: dict):
 def sync_gsheet(payload: dict):
     threading.Thread(target=_post_to_gsheet, args=(payload,), daemon=True).start()
 
-def load_products_from_gsheet(default_products: dict) -> dict:
-    merged = {k: dict(v) for k, v in default_products.items()}
+def _get_gsheet_json(query_params: str, timeout: int = 12):
     if not GSHEET_WEBHOOK_URL:
-        return merged
+        return None
     try:
         sep = "&" if "?" in GSHEET_WEBHOOK_URL else "?"
-        url = f"{GSHEET_WEBHOOK_URL}{sep}action=get_products"
+        url = f"{GSHEET_WEBHOOK_URL}{sep}{query_params}"
         req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8").strip()
         if not raw:
-            return merged
-        parsed = json.loads(raw)
-        rows = parsed.get("products", parsed) if isinstance(parsed, dict) else parsed
-        if isinstance(rows, list):
-            loaded = {}
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                key = str(row.get("key") or row.get("item_key") or "").strip()
-                if not key:
-                    continue
-                loaded[key] = {
-                    "name": str(row.get("name") or ""),
-                    "price": str(row.get("price") or ""),
-                    "category": str(row.get("category") or ""),
-                    "desc": str(row.get("desc") or ""),
-                    "file_id": str(row.get("file_id") or ""),
-                }
-            if loaded:
-                return loaded
+            return None
+        return json.loads(raw)
     except Exception as e:
-        print(f"GSheet GET products error: {e}")
+        print(f"GSheet GET error ({query_params}): {e}")
+        return None
+
+def load_products_from_gsheet(default_products: dict) -> dict:
+    merged = {k: dict(v) for k, v in default_products.items()}
+    parsed = _get_gsheet_json("action=get_products", timeout=15)
+    if parsed is None:
+        return merged
+    rows = parsed.get("products", parsed) if isinstance(parsed, dict) else parsed
+    if isinstance(rows, list):
+        loaded = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            key = str(row.get("key") or row.get("item_key") or "").strip()
+            if not key:
+                continue
+            loaded[key] = {
+                "name": str(row.get("name") or ""),
+                "price": str(row.get("price") or ""),
+                "category": str(row.get("category") or ""),
+                "desc": str(row.get("desc") or ""),
+                "file_id": str(row.get("file_id") or ""),
+            }
+        if loaded:
+            return loaded
     return merged
 
-def add_user(user_id):
+def fetch_user_lang_from_gsheet(user_id: int) -> str | None:
+    parsed = _get_gsheet_json(f"action=get_user_lang&user_id={user_id}", timeout=10)
+    if isinstance(parsed, dict):
+        lang = str(parsed.get("lang") or "").strip()
+        if lang in ("uk", "ru"):
+            return lang
+    return None
+
+def get_user_orders_count(user_id: int) -> int:
     conn = sqlite3.connect("dripzone.db")
     cursor = conn.cursor()
-    cursor.execute("INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,))
+    cursor.execute("SELECT COUNT(*) FROM orders WHERE user_id = ?", (user_id,))
+    local_count = cursor.fetchone()[0]
+    conn.close()
+
+    if local_count > 0:
+        return local_count
+
+    parsed = _get_gsheet_json(f"action=get_user_orders&user_id={user_id}", timeout=10)
+    if isinstance(parsed, dict):
+        orders = parsed.get("orders")
+        if isinstance(orders, list) and orders:
+            conn = sqlite3.connect("dripzone.db")
+            cursor = conn.cursor()
+            for item in orders:
+                name = item.get("item_name", "") if isinstance(item, dict) else str(item)
+                cursor.execute("INSERT INTO orders (user_id, item_name) VALUES (?, ?)", (user_id, name))
+            conn.commit()
+            conn.close()
+            return len(orders)
+        if isinstance(parsed.get("count"), int):
+            return parsed["count"]
+    return 0
+
+def get_all_known_user_ids() -> list[int]:
+    ids: set[int] = set()
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT user_id FROM users")
+    for (uid,) in cursor.fetchall():
+        if uid:
+            ids.add(int(uid))
+    cursor.execute("SELECT DISTINCT user_id FROM orders")
+    for (uid,) in cursor.fetchall():
+        if uid:
+            ids.add(int(uid))
+    conn.close()
+
+    parsed = _get_gsheet_json("action=get_users", timeout=12)
+    if isinstance(parsed, dict) and isinstance(parsed.get("users"), list):
+        for item in parsed["users"]:
+            uid = item.get("user_id") if isinstance(item, dict) else item
+            try:
+                if uid is not None:
+                    ids.add(int(uid))
+            except (TypeError, ValueError):
+                pass
+    return sorted(ids)
+
+def is_new_user(user_id: int) -> bool:
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT lang FROM users WHERE user_id = ?", (user_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if row and row[0] in ("uk", "ru"):
+        return False
+    remote_lang = fetch_user_lang_from_gsheet(user_id)
+    if remote_lang in ("uk", "ru"):
+        conn = sqlite3.connect("dripzone.db")
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO users (user_id, lang, menu_ver) VALUES (?, ?, 0) "
+            "ON CONFLICT(user_id) DO UPDATE SET lang = excluded.lang",
+            (user_id, remote_lang),
+        )
+        conn.commit()
+        conn.close()
+        return False
+    return True
+
+def get_user_lang(user_id: int) -> str:
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT lang FROM users WHERE user_id = ?", (user_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if row and row[0] in ("uk", "ru"):
+        return row[0]
+    remote_lang = fetch_user_lang_from_gsheet(user_id)
+    if remote_lang in ("uk", "ru"):
+        conn = sqlite3.connect("dripzone.db")
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO users (user_id, lang, menu_ver) VALUES (?, ?, 0) "
+            "ON CONFLICT(user_id) DO UPDATE SET lang = excluded.lang",
+            (user_id, remote_lang),
+        )
+        conn.commit()
+        conn.close()
+        return remote_lang
+    return "uk"
+
+def set_user_lang(user_id: int, lang: str):
+    chosen = lang if lang in ("uk", "ru") else "uk"
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO users (user_id, lang, menu_ver) VALUES (?, ?, ?) "
+        "ON CONFLICT(user_id) DO UPDATE SET lang = excluded.lang, menu_ver = ?",
+        (user_id, chosen, MENU_VERSION, MENU_VERSION),
+    )
     conn.commit()
     conn.close()
-    sync_gsheet({"action": "add_user", "user_id": user_id})
+    sync_gsheet({"action": "save_user_lang", "user_id": user_id, "lang": chosen})
+    sync_gsheet({"action": "add_user", "user_id": user_id, "lang": chosen})
 
-def get_stats():
+async def ensure_fresh_menu(message: types.Message, lang: str):
+    user_id = message.from_user.id
     conn = sqlite3.connect("dripzone.db")
     cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM users")
-    users_count = cursor.fetchone()[0]
+    cursor.execute("SELECT menu_ver FROM users WHERE user_id = ?", (user_id,))
+    row = cursor.fetchone()
+    current_ver = row[0] if row and row[0] is not None else 0
+    if current_ver < MENU_VERSION:
+        cursor.execute(
+            "INSERT INTO users (user_id, lang, menu_ver) VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET menu_ver = ?",
+            (user_id, lang, MENU_VERSION, MENU_VERSION),
+        )
+        conn.commit()
+        conn.close()
+        await message.answer(
+            t(lang, "menu_updated"),
+            reply_markup=get_reply_keyboard(user_id, lang),
+        )
+    else:
+        conn.close()
+
+async def notify_users_after_restart():
+    if not RESTART_ID:
+        return
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT value FROM meta WHERE key = 'last_notified_restart'")
+    row = cursor.fetchone()
+    last_id = row[0] if row else None
+    if last_id == RESTART_ID:
+        conn.close()
+        return
+    cursor.execute(
+        "INSERT INTO meta (key, value) VALUES ('last_notified_restart', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (RESTART_ID,),
+    )
+    conn.commit()
+    conn.close()
+
+    user_ids = get_all_known_user_ids()
+    for uid in user_ids:
+        try:
+            lang = get_user_lang(uid)
+            await bot.send_message(
+                uid,
+                t(lang, "restart_notify"),
+                reply_markup=get_reply_keyboard(uid, lang),
+            )
+            await asyncio.sleep(0.05)
+        except Exception as e:
+            print(f"Restart notify error for {uid}: {e}")
+
+def get_stats():
+    known_users = set(get_all_known_user_ids())
+
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
     cursor.execute("SELECT COUNT(*) FROM orders")
     orders_count = cursor.fetchone()[0]
     conn.close()
-    return users_count, orders_count
+
+    return len(known_users), orders_count
 
 app = Flask("")
 
@@ -223,41 +544,38 @@ DEFAULT_PRODUCTS = {
 
 PRODUCTS = load_products_from_gsheet(DEFAULT_PRODUCTS)
 
-def get_reply_keyboard(user_id):
-    keyboard = [
-        [KeyboardButton(text="🛍 Каталог"), KeyboardButton(text="🛒 Кошик")],
-        [KeyboardButton(text="📏 Розміри"), KeyboardButton(text="⭐ Відгуки")],
-        [KeyboardButton(text="📞 З'вязок з менеджером")]
-    ]
-    if user_id == ADMIN_ID:
-        keyboard.append([KeyboardButton(text="⚙️ Адмін-панель")])
-    return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
-
-@dp.message(Command("start"))
-async def cmd_start(message: types.Message):
-    add_user(message.from_user.id)
-    await message.answer(
-        "Вітаємо у **DripZone**! 🔥\nОбирай стильний одяг та оформлюй замовлення в кілька кліків.",
-        reply_markup=get_reply_keyboard(message.from_user.id),
-        parse_mode="Markdown",
-    )
-
-@dp.message(F.text == "🛍 Каталог")
-async def text_catalog(message: types.Message):
-    keyboard = InlineKeyboardMarkup(
+def get_lang_keyboard():
+    return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="👖 Штани", callback_data="cat_pants")],
-            [InlineKeyboardButton(text="🧥 Кофти / Худі", callback_data="cat_hoodies")],
-            [InlineKeyboardButton(text="👟 Кросівки", callback_data="cat_sneakers")],
-            [InlineKeyboardButton(text="👕 Футболки", callback_data="cat_tshirts")],
-            [InlineKeyboardButton(text="🕶 Аксесуари", callback_data="cat_accessories")],
+            [
+                InlineKeyboardButton(text="🇺🇦 Українська", callback_data="setlang_uk"),
+                InlineKeyboardButton(text="🇷🇺 Русский", callback_data="setlang_ru"),
+            ]
         ]
     )
-    await message.answer("Обери категорію товарів:", reply_markup=keyboard)
 
-@dp.message(F.text == "🛒 Кошик")
-async def text_cart(message: types.Message):
-    user_id = message.from_user.id
+def get_reply_keyboard(user_id: int, lang: str = "uk"):
+    keyboard = [
+        [KeyboardButton(text=t(lang, "btn_catalog")), KeyboardButton(text=t(lang, "btn_cart"))],
+        [KeyboardButton(text=t(lang, "btn_profile")), KeyboardButton(text=t(lang, "btn_sizes"))],
+        [KeyboardButton(text=t(lang, "btn_reviews")), KeyboardButton(text=t(lang, "btn_manager"))],
+    ]
+    if user_id == ADMIN_ID:
+        keyboard.append([KeyboardButton(text=t(lang, "btn_admin"))])
+    return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
+
+def get_catalog_keyboard(lang: str):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=t(lang, "cat_pants"), callback_data="cat_pants")],
+            [InlineKeyboardButton(text=t(lang, "cat_hoodies"), callback_data="cat_hoodies")],
+            [InlineKeyboardButton(text=t(lang, "cat_sneakers"), callback_data="cat_sneakers")],
+            [InlineKeyboardButton(text=t(lang, "cat_tshirts"), callback_data="cat_tshirts")],
+            [InlineKeyboardButton(text=t(lang, "cat_accessories"), callback_data="cat_accessories")],
+        ]
+    )
+
+async def send_cart(chat_id: int, user_id: int, lang: str):
     conn = sqlite3.connect("dripzone.db")
     cursor = conn.cursor()
     cursor.execute("SELECT id, item_name, item_price FROM cart WHERE user_id = ?", (user_id,))
@@ -265,10 +583,10 @@ async def text_cart(message: types.Message):
     conn.close()
 
     if not items:
-        await message.answer("🛒 Ваш кошик наразі порожній.")
+        await bot.send_message(chat_id, t(lang, "cart_empty"))
         return
 
-    cart_text = "🛒 <b>Ваш кошик:</b>\n\n"
+    cart_text = t(lang, "cart_header")
     total_price = 0
 
     for item_id, name, price in items:
@@ -277,36 +595,142 @@ async def text_cart(message: types.Message):
         if digits:
             total_price += int(digits)
 
-    cart_text += f"\n💵 <b>Загальна сума:</b> {total_price} грн"
+    cart_text += t(lang, "cart_total").format(total=total_price)
 
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="✅ Оформити замовлення", callback_data="checkout_cart")],
-            [InlineKeyboardButton(text="🗑 Очистити кошик", callback_data="clear_cart")]
+            [InlineKeyboardButton(text=t(lang, "btn_checkout"), callback_data="checkout_cart")],
+            [InlineKeyboardButton(text=t(lang, "btn_clear_cart"), callback_data="clear_cart")],
         ]
     )
-    await message.answer(cart_text, reply_markup=keyboard, parse_mode="HTML")
+    await bot.send_message(chat_id, cart_text, reply_markup=keyboard, parse_mode="HTML")
+
+@dp.message(Command("start"))
+async def cmd_start(message: types.Message):
+    user_id = message.from_user.id
+    if is_new_user(user_id):
+        await message.answer(
+            TEXTS["uk"]["choose_lang"],
+            reply_markup=get_lang_keyboard(),
+        )
+        return
+
+    lang = get_user_lang(user_id)
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO users (user_id, lang, menu_ver) VALUES (?, ?, ?) "
+        "ON CONFLICT(user_id) DO UPDATE SET menu_ver = ?",
+        (user_id, lang, MENU_VERSION, MENU_VERSION),
+    )
+    conn.commit()
+    conn.close()
+
+    await message.answer(
+        t(lang, "welcome"),
+        reply_markup=get_reply_keyboard(user_id, lang),
+        parse_mode="HTML",
+    )
+
+@dp.callback_query(F.data.startswith("setlang_"))
+async def process_set_lang(callback: types.CallbackQuery):
+    lang = callback.data.split("_")[1]
+    user_id = callback.from_user.id
+    set_user_lang(user_id, lang)
+
+    await callback.answer(t(lang, "lang_saved").replace("<b>", "").replace("</b>", ""))
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+
+    await bot.send_message(
+        callback.message.chat.id,
+        f"{t(lang, 'lang_saved')}\n\n{t(lang, 'welcome')}",
+        reply_markup=get_reply_keyboard(user_id, lang),
+        parse_mode="HTML",
+    )
+
+@dp.message(F.text.in_({TEXTS["uk"]["btn_profile"], TEXTS["ru"]["btn_profile"]}))
+async def text_profile(message: types.Message):
+    user = message.from_user
+    lang = get_user_lang(user.id)
+    await ensure_fresh_menu(message, lang)
+
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT COUNT(*) FROM cart WHERE user_id = ?", (user.id,))
+    cart_count = cursor.fetchone()[0]
+    conn.close()
+
+    orders_count = get_user_orders_count(user.id)
+
+    username_text = f"@{user.username}" if user.username else t(lang, "profile_not_set")
+    profile_text = t(lang, "profile_text").format(
+        name=user.full_name,
+        username=username_text,
+        user_id=user.id,
+        cart_count=cart_count,
+        orders_count=orders_count,
+    )
+
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=t(lang, "btn_go_cart"), callback_data="open_cart_from_profile")],
+            [InlineKeyboardButton(text=t(lang, "btn_change_lang"), callback_data="ask_change_lang")],
+        ]
+    )
+    await message.answer(profile_text, reply_markup=keyboard, parse_mode="HTML")
+
+@dp.callback_query(F.data == "ask_change_lang")
+async def ask_change_lang(callback: types.CallbackQuery):
+    lang = get_user_lang(callback.from_user.id)
+    await callback.answer()
+    await callback.message.answer(
+        t(lang, "choose_lang"),
+        reply_markup=get_lang_keyboard(),
+    )
+
+@dp.callback_query(F.data == "open_cart_from_profile")
+async def open_cart_from_profile(callback: types.CallbackQuery):
+    lang = get_user_lang(callback.from_user.id)
+    await callback.answer()
+    await send_cart(callback.message.chat.id, callback.from_user.id, lang)
+
+@dp.message(F.text.in_({TEXTS["uk"]["btn_catalog"], TEXTS["ru"]["btn_catalog"]}))
+async def text_catalog(message: types.Message):
+    lang = get_user_lang(message.from_user.id)
+    await ensure_fresh_menu(message, lang)
+    await message.answer(t(lang, "cat_title"), reply_markup=get_catalog_keyboard(lang))
+
+@dp.message(F.text.in_({TEXTS["uk"]["btn_cart"], TEXTS["ru"]["btn_cart"]}))
+async def text_cart(message: types.Message):
+    lang = get_user_lang(message.from_user.id)
+    await ensure_fresh_menu(message, lang)
+    await send_cart(message.chat.id, message.from_user.id, lang)
 
 @dp.callback_query(F.data == "clear_cart")
 async def clear_cart(callback: types.CallbackQuery):
+    lang = get_user_lang(callback.from_user.id)
     conn = sqlite3.connect("dripzone.db")
     cursor = conn.cursor()
     cursor.execute("DELETE FROM cart WHERE user_id = ?", (callback.from_user.id,))
     conn.commit()
     conn.close()
-    await callback.message.edit_text("🛒 Ваш кошик очищено.")
+    await callback.message.edit_text(t(lang, "cart_cleared"))
     await callback.answer()
 
 @dp.callback_query(F.data == "checkout_cart")
 async def checkout_cart(callback: types.CallbackQuery):
     user = callback.from_user
+    lang = get_user_lang(user.id)
     conn = sqlite3.connect("dripzone.db")
     cursor = conn.cursor()
     cursor.execute("SELECT item_name, item_price FROM cart WHERE user_id = ?", (user.id,))
     items = cursor.fetchall()
 
     if not items:
-        await callback.answer("Кошик порожній!", show_alert=True)
+        await callback.answer(t(lang, "checkout_empty_alert"), show_alert=True)
         conn.close()
         return
 
@@ -340,61 +764,62 @@ async def checkout_cart(callback: types.CallbackQuery):
     except Exception as e:
         print(f"Помилка відправки адміну: {e}")
 
-    buyer_text = (
-        "✅ <b>Замовлення успішно оформлено!</b>\n\n"
-        "📋 <b>Що робити далі:</b>\n"
-        "1. Наш менеджер вже отримав список товарів і скоро напише вам.\n"
-        "2. Або ви можете самі написати йому напряму для швидкого оформлення доставки:\n"
-        "👉 Посилання на менеджера: @Armenhik_gang"
-    )
-
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="✍️ Написати менеджеру", url="https://t.me/Armenhik_gang")],
-            [InlineKeyboardButton(text="⬅️ Головне меню", callback_data="back_home")]
+            [InlineKeyboardButton(text=t(lang, "btn_write_manager"), url="https://t.me/Armenhik_gang")],
+            [InlineKeyboardButton(text=t(lang, "btn_back_home"), callback_data="back_home")],
         ]
     )
 
-    await callback.message.edit_text(buyer_text, reply_markup=keyboard, parse_mode="HTML")
-    await callback.answer("Замовлення успішно відправлено!", show_alert=True)
+    await callback.message.edit_text(t(lang, "buyer_order_done"), reply_markup=keyboard, parse_mode="HTML")
+    await callback.answer(t(lang, "checkout_done_alert"), show_alert=True)
 
-@dp.message(F.text == "📏 Розміри")
+@dp.message(F.text.in_({TEXTS["uk"]["btn_sizes"], TEXTS["ru"]["btn_sizes"]}))
 async def text_sizes(message: types.Message):
-    await message.answer("📏 Таблиця розмірів:\n\nS, M, L, XL — уточнюйте детальні заміри у менеджера.")
+    lang = get_user_lang(message.from_user.id)
+    await ensure_fresh_menu(message, lang)
+    await message.answer(t(lang, "sizes_text"))
 
-@dp.message(F.text == "⭐ Відгуки")
+@dp.message(F.text.in_({TEXTS["uk"]["btn_reviews"], TEXTS["ru"]["btn_reviews"]}))
 async def text_reviews(message: types.Message):
+    lang = get_user_lang(message.from_user.id)
+    await ensure_fresh_menu(message, lang)
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🔗 Перейти до відгуків", url="https://t.me/dripproe")]
+            [InlineKeyboardButton(text=t(lang, "btn_open_reviews"), url="https://t.me/dripproe")]
         ]
     )
-    await message.answer("⭐ Усі реальні відгуки про наш магазин читайте у нашому каналі:", reply_markup=keyboard)
+    await message.answer(t(lang, "reviews_text"), reply_markup=keyboard)
 
-@dp.message(F.text == "📞 З'вязок з менеджером")
+@dp.message(F.text.in_({TEXTS["uk"]["btn_manager"], TEXTS["ru"]["btn_manager"]}))
 async def text_manager(message: types.Message):
+    lang = get_user_lang(message.from_user.id)
+    await ensure_fresh_menu(message, lang)
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="✍️ Написати менеджеру", url="https://t.me/Armenhik_gang")]
+            [InlineKeyboardButton(text=t(lang, "btn_write_manager"), url="https://t.me/Armenhik_gang")]
         ]
     )
-    await message.answer("📩 З питань замовлень та наявності звертайтесь до менеджера:", reply_markup=keyboard)
+    await message.answer(t(lang, "manager_text"), reply_markup=keyboard)
 
-@dp.message(F.text == "⚙️ Адмін-панель")
+@dp.message(F.text.in_({TEXTS["uk"]["btn_admin"], TEXTS["ru"]["btn_admin"]}))
 async def text_admin(message: types.Message):
     if message.from_user.id != ADMIN_ID:
         return
+    lang = get_user_lang(message.from_user.id)
+    await ensure_fresh_menu(message, lang)
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
             [InlineKeyboardButton(text="📝 Редагувати / Додати товари", callback_data="admin_edit_menu")],
-            [InlineKeyboardButton(text="⬅️ Головне меню", callback_data="back_home")]
+            [InlineKeyboardButton(text=t(lang, "btn_back_home"), callback_data="back_home")],
         ]
     )
     await message.answer("⚙️ Панель адміністратора DripZone:", reply_markup=keyboard)
 
 @dp.callback_query(F.data.startswith("cat_"))
 async def show_category_items(callback: types.CallbackQuery):
+    lang = get_user_lang(callback.from_user.id)
     cat = callback.data.split("_")[1]
 
     items_buttons = []
@@ -402,48 +827,41 @@ async def show_category_items(callback: types.CallbackQuery):
         if item.get("category") == cat:
             items_buttons.append([InlineKeyboardButton(text=f"{item['name']} ({item['price']})", callback_data=f"item_{key}")])
 
-    items_buttons.append([InlineKeyboardButton(text="⬅️ Назад до категорій", callback_data="back_catalog")])
+    items_buttons.append([InlineKeyboardButton(text=t(lang, "btn_back_cats"), callback_data="back_catalog")])
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=items_buttons)
 
     category_names = {
-        "pants": "👖 Штани в наявності:",
-        "hoodies": "🧥 Кофти та худі в наявності:",
-        "sneakers": "👟 Кросівки в наявності:",
-        "tshirts": "👕 Футболки в наявності:",
-        "accessories": "🕶 Аксесуари в наявності:"
+        "pants": t(lang, "cat_header_pants"),
+        "hoodies": t(lang, "cat_header_hoodies"),
+        "sneakers": t(lang, "cat_header_sneakers"),
+        "tshirts": t(lang, "cat_header_tshirts"),
+        "accessories": t(lang, "cat_header_accessories"),
     }
 
-    await callback.message.edit_text(category_names.get(cat, "📦 Товари:"), reply_markup=keyboard)
+    await callback.message.edit_text(category_names.get(cat, t(lang, "cat_header_default")), reply_markup=keyboard)
     await callback.answer()
 
 @dp.callback_query(F.data == "back_catalog")
 async def back_to_catalog(callback: types.CallbackQuery):
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="👖 Штани", callback_data="cat_pants")],
-            [InlineKeyboardButton(text="🧥 Кофти / Худі", callback_data="cat_hoodies")],
-            [InlineKeyboardButton(text="👟 Кросівки", callback_data="cat_sneakers")],
-            [InlineKeyboardButton(text="👕 Футболки", callback_data="cat_tshirts")],
-            [InlineKeyboardButton(text="🕶 Аксесуари", callback_data="cat_accessories")],
-        ]
-    )
-    await callback.message.edit_text("Обери категорію товарів:", reply_markup=keyboard)
+    lang = get_user_lang(callback.from_user.id)
+    await callback.message.edit_text(t(lang, "cat_title"), reply_markup=get_catalog_keyboard(lang))
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("item_"))
 async def show_product(callback: types.CallbackQuery):
+    lang = get_user_lang(callback.from_user.id)
     item_key = callback.data.split("_")[1]
     item = PRODUCTS.get(item_key)
 
     if not item:
-        await callback.answer("Товар не знайдено!", show_alert=True)
+        await callback.answer(t(lang, "item_not_found"), show_alert=True)
         return
 
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🛒 Купити (Додати в кошик)", callback_data=f"buy_{item_key}")],
-            [InlineKeyboardButton(text="⬅️ До каталогу", callback_data="back_catalog")],
+            [InlineKeyboardButton(text=t(lang, "btn_buy"), callback_data=f"buy_{item_key}")],
+            [InlineKeyboardButton(text=t(lang, "btn_back_catalog"), callback_data="back_catalog")],
         ]
     )
 
@@ -465,28 +883,36 @@ async def show_product(callback: types.CallbackQuery):
 
 @dp.callback_query(F.data.startswith("buy_"))
 async def process_buy(callback: types.CallbackQuery):
+    lang = get_user_lang(callback.from_user.id)
     item_key = callback.data.split("_")[1]
     item = PRODUCTS.get(item_key)
     user_id = callback.from_user.id
 
+    if not item:
+        await callback.answer(t(lang, "item_not_found"), show_alert=True)
+        return
+
     conn = sqlite3.connect("dripzone.db")
     cursor = conn.cursor()
-    cursor.execute("INSERT INTO cart (user_id, item_key, item_name, item_price) VALUES (?, ?, ?, ?)",
-                   (user_id, item_key, item['name'], item['price']))
+    cursor.execute(
+        "INSERT INTO cart (user_id, item_key, item_name, item_price) VALUES (?, ?, ?, ?)",
+        (user_id, item_key, item["name"], item["price"]),
+    )
     conn.commit()
     conn.close()
 
-    await callback.answer(f"✅ Товар «{item['name']}» додано до кошика!", show_alert=True)
+    await callback.answer(t(lang, "added_to_cart").format(name=item["name"]), show_alert=True)
 
 @dp.callback_query(F.data == "back_home")
 async def back_home(callback: types.CallbackQuery):
+    lang = get_user_lang(callback.from_user.id)
     try:
         await callback.message.delete()
     except Exception:
         pass
     await callback.message.answer(
-        "Головне меню DripZone:",
-        reply_markup=get_reply_keyboard(callback.from_user.id)
+        t(lang, "main_menu"),
+        reply_markup=get_reply_keyboard(callback.from_user.id, lang),
     )
     await callback.answer()
 
@@ -523,7 +949,7 @@ async def admin_edit_menu(callback: types.CallbackQuery):
     for key, item in PRODUCTS.items():
         buttons.append([
             InlineKeyboardButton(text=f"✏️ {item['name']}", callback_data=f"adm_edit_{key}"),
-            InlineKeyboardButton(text="❌ Видалити", callback_data=f"adm_del_{key}")
+            InlineKeyboardButton(text="❌ Видалити", callback_data=f"adm_del_{key}"),
         ])
 
     buttons.append([InlineKeyboardButton(text="➕ Додати новий товар", callback_data="adm_add_item")])
@@ -558,7 +984,7 @@ async def admin_edit_item_menu(callback: types.CallbackQuery):
         inline_keyboard=[
             [InlineKeyboardButton(text="💵 Змінити ціну", callback_data=f"set_price_{item_key}")],
             [InlineKeyboardButton(text="📝 Змінити опис / розміри", callback_data=f"set_desc_{item_key}")],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_edit_menu")]
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_edit_menu")],
         ]
     )
     await callback.message.edit_text(f"Редагування товару: <b>{item['name']}</b>", reply_markup=keyboard, parse_mode="HTML")
@@ -675,23 +1101,25 @@ async def add_item_photo(message: types.Message, state: FSMContext):
         "price": data.get("new_price"),
         "category": data.get("new_category"),
         "desc": data.get("new_desc"),
-        "file_id": photo_file_id
+        "file_id": photo_file_id,
     }
     PRODUCTS[key] = new_product
     sync_gsheet({"action": "save_product", "key": key, "product": new_product})
 
-    await message.answer("✅ Новий товар успішно додано до обраного розділу каталогу!", reply_markup=get_reply_keyboard(message.from_user.id))
+    lang = get_user_lang(message.from_user.id)
+    await message.answer("✅ Новий товар успішно додано до обраного розділу каталогу!", reply_markup=get_reply_keyboard(message.from_user.id, lang))
     await state.clear()
 
 @dp.callback_query(F.data == "admin_back")
 async def admin_back(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         return
+    lang = get_user_lang(callback.from_user.id)
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
             [InlineKeyboardButton(text="📝 Редагувати / Додати товари", callback_data="admin_edit_menu")],
-            [InlineKeyboardButton(text="⬅️ Головне меню", callback_data="back_home")]
+            [InlineKeyboardButton(text=t(lang, "btn_back_home"), callback_data="back_home")],
         ]
     )
     await callback.message.edit_text("⚙️ Панель адміністратора DripZone:", reply_markup=keyboard)
@@ -706,6 +1134,7 @@ async def main():
     ping_thread.daemon = True
     ping_thread.start()
 
+    await notify_users_after_restart()
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
