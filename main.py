@@ -1,9 +1,12 @@
 import asyncio
+import json
 import logging
 import os
 import re
 import sqlite3
+import threading
 import time
+import urllib.parse
 import urllib.request
 from aiogram import Bot, Dispatcher, F, types
 from aiogram.filters import Command
@@ -12,9 +15,9 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 from flask import Flask
-from threading import Thread
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "8889115088:AAE9c82-FDe1DoSczwUboBwn5-EtajpfKwY")
+GSHEET_WEBHOOK_URL = os.getenv("GSHEET_WEBHOOK_URL", "").strip()
 ADMIN_ID = 2125409043
 
 bot = Bot(token=BOT_TOKEN)
@@ -59,12 +62,67 @@ def init_db():
 
 init_db()
 
+def _post_to_gsheet(payload: dict):
+    if not GSHEET_WEBHOOK_URL:
+        return
+    try:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            GSHEET_WEBHOOK_URL,
+            data=data,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            resp.read()
+    except Exception as e:
+        print(f"GSheet POST error: {e}")
+
+def sync_gsheet(payload: dict):
+    threading.Thread(target=_post_to_gsheet, args=(payload,), daemon=True).start()
+
+def load_products_from_gsheet(default_products: dict) -> dict:
+    merged = {k: dict(v) for k, v in default_products.items()}
+    if not GSHEET_WEBHOOK_URL:
+        return merged
+    try:
+        sep = "&" if "?" in GSHEET_WEBHOOK_URL else "?"
+        url = f"{GSHEET_WEBHOOK_URL}{sep}action=get_products"
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8").strip()
+        if not raw:
+            return merged
+        parsed = json.loads(raw)
+        rows = parsed.get("products", parsed) if isinstance(parsed, dict) else parsed
+        if isinstance(rows, list):
+            loaded = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                key = str(row.get("key") or row.get("item_key") or "").strip()
+                if not key:
+                    continue
+                loaded[key] = {
+                    "name": str(row.get("name") or ""),
+                    "price": str(row.get("price") or ""),
+                    "category": str(row.get("category") or ""),
+                    "desc": str(row.get("desc") or ""),
+                    "file_id": str(row.get("file_id") or ""),
+                }
+            if loaded:
+                return loaded
+    except Exception as e:
+        print(f"GSheet GET products error: {e}")
+    return merged
+
 def add_user(user_id):
     conn = sqlite3.connect("dripzone.db")
     cursor = conn.cursor()
     cursor.execute("INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,))
     conn.commit()
     conn.close()
+    sync_gsheet({"action": "add_user", "user_id": user_id})
 
 def get_stats():
     conn = sqlite3.connect("dripzone.db")
@@ -92,12 +150,12 @@ def self_ping():
         try:
             render_url = os.environ.get("RENDER_EXTERNAL_URL")
             url = render_url if render_url else "http://127.0.0.1:10000/"
-            urllib.request.urlopen(url)
+            urllib.request.urlopen(url, timeout=10)
         except Exception:
             pass
         time.sleep(240)
 
-PRODUCTS = {
+DEFAULT_PRODUCTS = {
     "dior": {
         "name": "Зіпка Dior",
         "price": "1950 грн",
@@ -163,6 +221,8 @@ PRODUCTS = {
     },
 }
 
+PRODUCTS = load_products_from_gsheet(DEFAULT_PRODUCTS)
+
 def get_reply_keyboard(user_id):
     keyboard = [
         [KeyboardButton(text="🛍 Каталог"), KeyboardButton(text="🛒 Кошик")],
@@ -210,7 +270,7 @@ async def text_cart(message: types.Message):
 
     cart_text = "🛒 <b>Ваш кошик:</b>\n\n"
     total_price = 0
-    
+
     for item_id, name, price in items:
         cart_text += f"• <b>{name}</b> — {price}\n"
         digits = re.sub(r"\D", "", price)
@@ -254,6 +314,14 @@ async def checkout_cart(callback: types.CallbackQuery):
     for name, price in items:
         items_list_str += f"• {name} ({price})\n"
         cursor.execute("INSERT INTO orders (user_id, item_name) VALUES (?, ?)", (user.id, name))
+        sync_gsheet({
+            "action": "add_order",
+            "user_id": user.id,
+            "username": user.username or "",
+            "first_name": user.first_name or "",
+            "item_name": name,
+            "item_price": price,
+        })
 
     cursor.execute("DELETE FROM cart WHERE user_id = ?", (user.id,))
     conn.commit()
@@ -279,7 +347,7 @@ async def checkout_cart(callback: types.CallbackQuery):
         "2. Або ви можете самі написати йому напряму для швидкого оформлення доставки:\n"
         "👉 Посилання на менеджера: @Armenhik_gang"
     )
-    
+
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="✍️ Написати менеджеру", url="https://t.me/Armenhik_gang")],
@@ -328,16 +396,16 @@ async def text_admin(message: types.Message):
 @dp.callback_query(F.data.startswith("cat_"))
 async def show_category_items(callback: types.CallbackQuery):
     cat = callback.data.split("_")[1]
-    
+
     items_buttons = []
     for key, item in PRODUCTS.items():
         if item.get("category") == cat:
             items_buttons.append([InlineKeyboardButton(text=f"{item['name']} ({item['price']})", callback_data=f"item_{key}")])
-    
+
     items_buttons.append([InlineKeyboardButton(text="⬅️ Назад до категорій", callback_data="back_catalog")])
-    
+
     keyboard = InlineKeyboardMarkup(inline_keyboard=items_buttons)
-    
+
     category_names = {
         "pants": "👖 Штани в наявності:",
         "hoodies": "🧥 Кофти та худі в наявності:",
@@ -345,7 +413,7 @@ async def show_category_items(callback: types.CallbackQuery):
         "tshirts": "👕 Футболки в наявності:",
         "accessories": "🕶 Аксесуари в наявності:"
     }
-    
+
     await callback.message.edit_text(category_names.get(cat, "📦 Товари:"), reply_markup=keyboard)
     await callback.answer()
 
@@ -400,10 +468,10 @@ async def process_buy(callback: types.CallbackQuery):
     item_key = callback.data.split("_")[1]
     item = PRODUCTS.get(item_key)
     user_id = callback.from_user.id
-    
+
     conn = sqlite3.connect("dripzone.db")
     cursor = conn.cursor()
-    cursor.execute("INSERT INTO cart (user_id, item_key, item_name, item_price) VALUES (?, ?, ?, ?)", 
+    cursor.execute("INSERT INTO cart (user_id, item_key, item_name, item_price) VALUES (?, ?, ?, ?)",
                    (user_id, item_key, item['name'], item['price']))
     conn.commit()
     conn.close()
@@ -450,17 +518,17 @@ async def admin_stats(callback: types.CallbackQuery):
 async def admin_edit_menu(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         return
-    
+
     buttons = []
     for key, item in PRODUCTS.items():
         buttons.append([
             InlineKeyboardButton(text=f"✏️ {item['name']}", callback_data=f"adm_edit_{key}"),
-            InlineKeyboardButton(text=f"❌ Видалити", callback_data=f"adm_del_{key}")
+            InlineKeyboardButton(text="❌ Видалити", callback_data=f"adm_del_{key}")
         ])
-    
+
     buttons.append([InlineKeyboardButton(text="➕ Додати новий товар", callback_data="adm_add_item")])
     buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back")])
-    
+
     keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
     await callback.message.edit_text("⚙️ <b>Керування товарами:</b>\nОбери товар для редагування або додай новий:", reply_markup=keyboard, parse_mode="HTML")
     await callback.answer()
@@ -472,10 +540,11 @@ async def admin_delete_item(callback: types.CallbackQuery):
     item_key = callback.data.split("_")[2]
     if item_key in PRODUCTS:
         del PRODUCTS[item_key]
+        sync_gsheet({"action": "delete_product", "key": item_key})
         await callback.answer("✅ Товар успішно видалено!", show_alert=True)
     else:
         await callback.answer("Товар не знайдено.", show_alert=True)
-    
+
     await admin_edit_menu(callback)
 
 @dp.callback_query(F.data.startswith("adm_edit_"))
@@ -484,7 +553,7 @@ async def admin_edit_item_menu(callback: types.CallbackQuery):
         return
     item_key = callback.data.split("_")[2]
     item = PRODUCTS.get(item_key)
-    
+
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="💵 Змінити ціну", callback_data=f"set_price_{item_key}")],
@@ -512,11 +581,12 @@ async def save_new_price(message: types.Message, state: FSMContext):
     data = await state.get_data()
     key = data.get("editing_key")
     new_price = message.text
-    
+
     if key in PRODUCTS:
         PRODUCTS[key]["price"] = new_price
+        sync_gsheet({"action": "save_product", "key": key, "product": PRODUCTS[key]})
         await message.answer(f"✅ Ціну успішно змінено на <b>{new_price}</b>!", parse_mode="HTML")
-    
+
     await state.clear()
 
 @dp.callback_query(F.data.startswith("set_desc_"))
@@ -536,11 +606,12 @@ async def save_new_desc(message: types.Message, state: FSMContext):
     data = await state.get_data()
     key = data.get("editing_key")
     new_desc = message.text
-    
+
     if key in PRODUCTS:
         PRODUCTS[key]["desc"] = new_desc
+        sync_gsheet({"action": "save_product", "key": key, "product": PRODUCTS[key]})
         await message.answer("✅ Опис та розміри успішно оновлено!", parse_mode="HTML")
-    
+
     await state.clear()
 
 # --- ДОДАВАННЯ НОВОГО ТОВАРУ З ВИБОРОМ КАТЕГОРІЇ ---
@@ -597,16 +668,18 @@ async def add_item_desc(message: types.Message, state: FSMContext):
 async def add_item_photo(message: types.Message, state: FSMContext):
     photo_file_id = message.photo[-1].file_id
     data = await state.get_data()
-    
+
     key = data.get("new_key")
-    PRODUCTS[key] = {
+    new_product = {
         "name": data.get("new_name"),
         "price": data.get("new_price"),
         "category": data.get("new_category"),
         "desc": data.get("new_desc"),
         "file_id": photo_file_id
     }
-    
+    PRODUCTS[key] = new_product
+    sync_gsheet({"action": "save_product", "key": key, "product": new_product})
+
     await message.answer("✅ Новий товар успішно додано до обраного розділу каталогу!", reply_markup=get_reply_keyboard(message.from_user.id))
     await state.clear()
 
@@ -625,11 +698,11 @@ async def admin_back(callback: types.CallbackQuery):
     await callback.answer()
 
 async def main():
-    flask_thread = Thread(target=run_flask)
+    flask_thread = threading.Thread(target=run_flask)
     flask_thread.daemon = True
     flask_thread.start()
 
-    ping_thread = Thread(target=self_ping)
+    ping_thread = threading.Thread(target=self_ping)
     ping_thread.daemon = True
     ping_thread.start()
 
