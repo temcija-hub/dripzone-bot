@@ -249,10 +249,14 @@ def _get_gsheet_json(query_params: str, timeout: int = 12):
         return None
 
 def load_products_from_gsheet(default_products: dict) -> dict:
-    merged = {k: dict(v) for k, v in default_products.items()}
+    fallback = {k: dict(v) for k, v in default_products.items()}
+    if not GSHEET_WEBHOOK_URL:
+        return fallback
+
     parsed = _get_gsheet_json("action=get_products", timeout=15)
     if parsed is None:
-        return merged
+        return fallback
+
     rows = parsed.get("products", parsed) if isinstance(parsed, dict) else parsed
     if isinstance(rows, list):
         loaded = {}
@@ -271,7 +275,13 @@ def load_products_from_gsheet(default_products: dict) -> dict:
             }
         if loaded:
             return loaded
-    return merged
+
+        # Лист products пуст: один раз записываем стартовые товары в таблицу
+        for key, item in fallback.items():
+            _post_to_gsheet({"action": "save_product", "key": key, "product": item})
+        return fallback
+
+    return fallback
 
 def fetch_user_lang_from_gsheet(user_id: int) -> str | None:
     parsed = _get_gsheet_json(f"action=get_user_lang&user_id={user_id}", timeout=10)
