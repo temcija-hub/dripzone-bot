@@ -12,7 +12,13 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
 from flask import Flask
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "8889115088:AAE9c82-FDe1DoSczwUboBwn5-EtajpfKwY")
@@ -159,9 +165,42 @@ def t(lang: str, key: str) -> str:
     lang_dict = TEXTS.get(lang, TEXTS["uk"])
     return lang_dict.get(key, TEXTS["uk"].get(key, key))
 
+def extract_file_ids(item: dict) -> list[str]:
+    raw_ids = item.get("file_ids")
+    result: list[str] = []
+    if isinstance(raw_ids, list):
+        for fid in raw_ids:
+            s = str(fid or "").strip()
+            if s and s not in result:
+                result.append(s)
+    elif isinstance(raw_ids, str) and raw_ids.strip():
+        try:
+            parsed = json.loads(raw_ids)
+            if isinstance(parsed, list):
+                for fid in parsed:
+                    s = str(fid or "").strip()
+                    if s and s not in result:
+                        result.append(s)
+        except Exception:
+            pass
+    single = str(item.get("file_id") or "").strip()
+    if single and single not in result:
+        result.insert(0, single)
+    return result
+
+def sync_product_photos(item: dict, photo_ids: list[str]):
+    cleaned: list[str] = []
+    for fid in photo_ids:
+        s = str(fid or "").strip()
+        if s and s not in cleaned:
+            cleaned.append(s)
+    item["file_ids"] = cleaned
+    item["file_id"] = cleaned[0] if cleaned else ""
+
 class AdminStates(StatesGroup):
     waiting_for_new_price = State()
     waiting_for_new_desc = State()
+    waiting_for_edit_photos = State()
     waiting_for_add_key = State()
     waiting_for_add_name = State()
     waiting_for_add_category = State()
@@ -250,6 +289,9 @@ def _get_gsheet_json(query_params: str, timeout: int = 12):
 
 def load_products_from_gsheet(default_products: dict) -> dict:
     fallback = {k: dict(v) for k, v in default_products.items()}
+    for item in fallback.values():
+        sync_product_photos(item, extract_file_ids(item))
+
     if not GSHEET_WEBHOOK_URL:
         return fallback
 
@@ -266,17 +308,18 @@ def load_products_from_gsheet(default_products: dict) -> dict:
             key = str(row.get("key") or row.get("item_key") or "").strip()
             if not key:
                 continue
+            fids = extract_file_ids(row)
             loaded[key] = {
                 "name": str(row.get("name") or ""),
                 "price": str(row.get("price") or ""),
                 "category": str(row.get("category") or ""),
                 "desc": str(row.get("desc") or ""),
-                "file_id": str(row.get("file_id") or ""),
+                "file_id": fids[0] if fids else str(row.get("file_id") or ""),
+                "file_ids": fids,
             }
         if loaded:
             return loaded
 
-        # Лист products пуст: один раз записываем стартовые товары в таблицу
         for key, item in fallback.items():
             _post_to_gsheet({"action": "save_product", "key": key, "product": item})
         return fallback
@@ -502,6 +545,7 @@ DEFAULT_PRODUCTS = {
             "Доставка 1-2 дні 📦"
         ),
         "file_id": "AgACAgIAAxkBAAIPLmrt4vNwRc8m2iQfw_-W3NKl0vGtAAI_HmsbmmpxSwABU2C581C6tgEAAwIAA3kAAz0E",
+        "file_ids": ["AgACAgIAAxkBAAIPLmrt4vNwRc8m2iQfw_-W3NKl0vGtAAI_HmsbmmpxSwABU2C581C6tgEAAwIAA3kAAz0E"],
     },
     "essentials": {
         "name": "Худі Essentials",
@@ -517,6 +561,7 @@ DEFAULT_PRODUCTS = {
             "Доставка 1-2 дні 📦"
         ),
         "file_id": "AgACAgIAAxkBAAIPEmrt4K9Wy_kOTZyJGzwXufHjDx54AAIvHmsbmmpxS9Zd79PH6rmxAQADAgADeQADPQQ",
+        "file_ids": ["AgACAgIAAxkBAAIPEmrt4K9Wy_kOTZyJGzwXufHjDx54AAIvHmsbmmpxS9Zd79PH6rmxAQADAgADeQADPQQ"],
     },
     "hellstar": {
         "name": "Худі Hellstar",
@@ -533,6 +578,7 @@ DEFAULT_PRODUCTS = {
             "Доставка 1-2 дні 📦"
         ),
         "file_id": "AgACAgIAAxkBAAIOz2rt3I9WAu30D6tgMDQkv35o4LQeAAIXHmsbmmpxS5SavIyPLdFbAQADAgADeQADPQQ",
+        "file_ids": ["AgACAgIAAxkBAAIOz2rt3I9WAu30D6tgMDQkv35o4LQeAAIXHmsbmmpxS5SavIyPLdFbAQADAgADeQADPQQ"],
     },
     "gallery": {
         "name": "Штани Gallery Dept",
@@ -549,6 +595,7 @@ DEFAULT_PRODUCTS = {
             "Доставка 1-2 дня 📦"
         ),
         "file_id": "AgACAgIAAxkBAAINb2rtqdbMGQ1-UvEupvHTyQboacu4AAIRHmsbtDlwS2jgzwyjxRmzAQADAgADeQADPQQ",
+        "file_ids": ["AgACAgIAAxkBAAINb2rtqdbMGQ1-UvEupvHTyQboacu4AAIRHmsbtDlwS2jgzwyjxRmzAQADAgADeQADPQQ"],
     },
 }
 
@@ -582,6 +629,13 @@ def get_catalog_keyboard(lang: str):
             [InlineKeyboardButton(text=t(lang, "cat_sneakers"), callback_data="cat_sneakers")],
             [InlineKeyboardButton(text=t(lang, "cat_tshirts"), callback_data="cat_tshirts")],
             [InlineKeyboardButton(text=t(lang, "cat_accessories"), callback_data="cat_accessories")],
+        ]
+    )
+
+def get_finish_photos_keyboard(callback_data: str = "adm_finish_photos", label: str = "✅ Готово (Зберегти товар)"):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=label, callback_data=callback_data)]
         ]
     )
 
@@ -880,9 +934,17 @@ async def show_product(callback: types.CallbackQuery):
     except Exception:
         pass
 
-    if item["file_id"]:
+    photo_ids = extract_file_ids(item)
+
+    if len(photo_ids) > 1:
+        media = [InputMediaPhoto(media=fid) for fid in photo_ids]
+        await callback.message.answer_media_group(media=media)
+        await callback.message.answer(
+            item["desc"], reply_markup=keyboard, parse_mode="HTML"
+        )
+    elif len(photo_ids) == 1:
         await callback.message.answer_photo(
-            photo=item["file_id"], caption=item["desc"], reply_markup=keyboard, parse_mode="HTML"
+            photo=photo_ids[0], caption=item["desc"], reply_markup=keyboard, parse_mode="HTML"
         )
     else:
         await callback.message.answer(
@@ -989,16 +1051,173 @@ async def admin_edit_item_menu(callback: types.CallbackQuery):
         return
     item_key = callback.data.split("_")[2]
     item = PRODUCTS.get(item_key)
+    if not item:
+        await callback.answer("Товар не знайдено.", show_alert=True)
+        return
 
+    photos_count = len(extract_file_ids(item))
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="💵 Змінити ціну", callback_data=f"set_price_{item_key}")],
             [InlineKeyboardButton(text="📝 Змінити опис / розміри", callback_data=f"set_desc_{item_key}")],
+            [InlineKeyboardButton(text=f"🖼 Керувати фото ({photos_count})", callback_data=f"edit_photos_{item_key}")],
             [InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_edit_menu")],
         ]
     )
-    await callback.message.edit_text(f"Редагування товару: <b>{item['name']}</b>", reply_markup=keyboard, parse_mode="HTML")
+    await callback.message.edit_text(
+        f"Редагування товару: <b>{item['name']}</b>\n📸 Фото: <b>{photos_count}</b>",
+        reply_markup=keyboard,
+        parse_mode="HTML",
+    )
     await callback.answer()
+
+@dp.callback_query(F.data.startswith("edit_photos_"))
+async def admin_edit_photos_menu(callback: types.CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    item_key = callback.data.removeprefix("edit_photos_")
+    item = PRODUCTS.get(item_key)
+    if not item:
+        await callback.answer("Товар не знайдено.", show_alert=True)
+        return
+
+    photos = extract_file_ids(item)
+    buttons = []
+    for idx, _ in enumerate(photos):
+        buttons.append([
+            InlineKeyboardButton(text=f"🗑 Видалити фото №{idx + 1}", callback_data=f"delphoto_{item_key}_{idx}")
+        ])
+    buttons.append([InlineKeyboardButton(text="➕ Додати фото", callback_data=f"addphoto_{item_key}")])
+    buttons.append([InlineKeyboardButton(text="⬅️ Назад до товару", callback_data=f"adm_edit_{item_key}")])
+
+    await callback.message.edit_text(
+        f"🖼 <b>Фото товару: {item['name']}</b>\nВсього фото: <b>{len(photos)}</b>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        parse_mode="HTML",
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("delphoto_"))
+async def admin_delete_single_photo(callback: types.CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    rest = callback.data.removeprefix("delphoto_")
+    try:
+        item_key, idx_str = rest.rsplit("_", 1)
+        idx = int(idx_str)
+    except ValueError:
+        await callback.answer("Помилка індексу фото.", show_alert=True)
+        return
+
+    item = PRODUCTS.get(item_key)
+    if not item:
+        await callback.answer("Товар не знайдено.", show_alert=True)
+        return
+
+    photos = extract_file_ids(item)
+    if idx < 0 or idx >= len(photos):
+        await callback.answer("Фото вже видалено.", show_alert=True)
+        return
+
+    photos.pop(idx)
+    sync_product_photos(item, photos)
+    sync_gsheet({"action": "save_product", "key": item_key, "product": item})
+    await callback.answer("✅ Фото видалено!", show_alert=True)
+
+    # Обновим список фото в сообщении
+    updated_photos = extract_file_ids(item)
+    buttons = []
+    for i, _ in enumerate(updated_photos):
+        buttons.append([
+            InlineKeyboardButton(text=f"🗑 Видалити фото №{i + 1}", callback_data=f"delphoto_{item_key}_{i}")
+        ])
+    buttons.append([InlineKeyboardButton(text="➕ Додати фото", callback_data=f"addphoto_{item_key}")])
+    buttons.append([InlineKeyboardButton(text="⬅️ Назад до товару", callback_data=f"adm_edit_{item_key}")])
+
+    await callback.message.edit_text(
+        f"🖼 <b>Фото товару: {item['name']}</b>\nВсього фото: <b>{len(updated_photos)}</b>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        parse_mode="HTML",
+    )
+
+@dp.callback_query(F.data.startswith("addphoto_"))
+async def admin_start_add_photos(callback: types.CallbackQuery, state: FSMContext):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    item_key = callback.data.removeprefix("addphoto_")
+    if item_key not in PRODUCTS:
+        await callback.answer("Товар не знайдено.", show_alert=True)
+        return
+
+    await state.update_data(editing_photo_key=item_key, pending_photo_ids=[])
+    await callback.message.answer(
+        "Надішли одне або кілька нових фото для товару.\n"
+        "Коли закінчиш — натисни кнопку нижче або надішли /done:",
+        reply_markup=get_finish_photos_keyboard("adm_save_edit_photos", "✅ Зберегти нові фото"),
+    )
+    await state.set_state(AdminStates.waiting_for_edit_photos)
+    await callback.answer()
+
+@dp.message(AdminStates.waiting_for_edit_photos, F.photo)
+async def admin_collect_edit_photos(message: types.Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
+    photo_file_id = message.photo[-1].file_id
+    data = await state.get_data()
+    pending = list(data.get("pending_photo_ids") or [])
+    if photo_file_id not in pending:
+        pending.append(photo_file_id)
+    await state.update_data(pending_photo_ids=pending)
+    await message.answer(
+        f"📸 Додано до черги: <b>{len(pending)}</b> фото. Можна надіслати ще або натиснути «Зберегти нові фото»:",
+        reply_markup=get_finish_photos_keyboard("adm_save_edit_photos", "✅ Зберегти нові фото"),
+        parse_mode="HTML",
+    )
+
+async def finalize_edit_photos(chat_id: int, user_id: int, state: FSMContext):
+    data = await state.get_data()
+    item_key = data.get("editing_photo_key")
+    pending = list(data.get("pending_photo_ids") or [])
+    item = PRODUCTS.get(item_key)
+
+    if not item:
+        await state.clear()
+        await bot.send_message(chat_id, "Товар не знайдено.")
+        return
+
+    if not pending:
+        await bot.send_message(
+            chat_id,
+            "⚠️ Ти ще не надіслав жодного нового фото!",
+            reply_markup=get_finish_photos_keyboard("adm_save_edit_photos", "✅ Зберегти нові фото"),
+        )
+        return
+
+    merged_photos = extract_file_ids(item)
+    for fid in pending:
+        if fid not in merged_photos:
+            merged_photos.append(fid)
+
+    sync_product_photos(item, merged_photos)
+    sync_gsheet({"action": "save_product", "key": item_key, "product": item})
+
+    lang = get_user_lang(user_id)
+    await bot.send_message(
+        chat_id,
+        f"✅ Додано нових фото: <b>{len(pending)}</b>. Всього фото у товару: <b>{len(merged_photos)}</b>.",
+        reply_markup=get_reply_keyboard(user_id, lang),
+        parse_mode="HTML",
+    )
+    await state.clear()
+
+@dp.callback_query(AdminStates.waiting_for_edit_photos, F.data == "adm_save_edit_photos")
+async def finish_edit_photos_callback(callback: types.CallbackQuery, state: FSMContext):
+    await callback.answer()
+    await finalize_edit_photos(callback.message.chat.id, callback.from_user.id, state)
+
+@dp.message(AdminStates.waiting_for_edit_photos, Command("done"))
+async def finish_edit_photos_cmd(message: types.Message, state: FSMContext):
+    await finalize_edit_photos(message.chat.id, message.from_user.id, state)
 
 @dp.callback_query(F.data.startswith("set_price_"))
 async def start_change_price(callback: types.CallbackQuery, state: FSMContext):
@@ -1050,7 +1269,7 @@ async def save_new_desc(message: types.Message, state: FSMContext):
 
     await state.clear()
 
-# --- ДОДАВАННЯ НОВОГО ТОВАРУ З ВИБОРОМ КАТЕГОРІЇ ---
+# --- ДОДАВАННЯ НОВОГО ТОВАРУ З ВИБОРОМ КАТЕГОРІЇ ТА КІЛЬКОМА ФОТО ---
 @dp.callback_query(F.data == "adm_add_item")
 async def start_add_item(callback: types.CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
@@ -1096,29 +1315,69 @@ async def add_item_price(message: types.Message, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_add_desc)
 async def add_item_desc(message: types.Message, state: FSMContext):
-    await state.update_data(new_desc=message.text)
-    await message.answer("Надішли фотографію для цього товару (картинкою):")
+    await state.update_data(new_desc=message.text, new_photo_ids=[])
+    await message.answer(
+        "Надішли одне або кілька фото товару (можна по черзі або альбомом).\n"
+        "Коли закінчиш — натисни кнопку нижче або надішли /done:",
+        reply_markup=get_finish_photos_keyboard(),
+    )
     await state.set_state(AdminStates.waiting_for_add_photo)
 
 @dp.message(AdminStates.waiting_for_add_photo, F.photo)
 async def add_item_photo(message: types.Message, state: FSMContext):
     photo_file_id = message.photo[-1].file_id
     data = await state.get_data()
+    photo_ids = list(data.get("new_photo_ids") or [])
+    if photo_file_id not in photo_ids:
+        photo_ids.append(photo_file_id)
+    await state.update_data(new_photo_ids=photo_ids)
+    await message.answer(
+        f"📸 Додано фото №{len(photo_ids)}. Можна скинути ще або натиснути «Готово»:",
+        reply_markup=get_finish_photos_keyboard(),
+    )
 
+async def finalize_new_product(chat_id: int, user_id: int, state: FSMContext):
+    data = await state.get_data()
     key = data.get("new_key")
+    photo_ids = list(data.get("new_photo_ids") or [])
+
+    if not photo_ids:
+        await bot.send_message(
+            chat_id,
+            "⚠️ Ти ще не надіслав жодного фото! Скинь хоча б одне фото або натисни «Готово» після відправки.",
+            reply_markup=get_finish_photos_keyboard(),
+        )
+        return
+
     new_product = {
         "name": data.get("new_name"),
         "price": data.get("new_price"),
         "category": data.get("new_category"),
         "desc": data.get("new_desc"),
-        "file_id": photo_file_id,
+        "file_id": photo_ids[0],
+        "file_ids": photo_ids,
     }
+    sync_product_photos(new_product, photo_ids)
     PRODUCTS[key] = new_product
     sync_gsheet({"action": "save_product", "key": key, "product": new_product})
 
-    lang = get_user_lang(message.from_user.id)
-    await message.answer("✅ Новий товар успішно додано до обраного розділу каталогу!", reply_markup=get_reply_keyboard(message.from_user.id, lang))
+    lang = get_user_lang(user_id)
+    await bot.send_message(
+        chat_id,
+        f"✅ Новий товар додано (фото: <b>{len(photo_ids)}</b>)!",
+        reply_markup=get_reply_keyboard(user_id, lang),
+        parse_mode="HTML",
+    )
     await state.clear()
+
+@dp.callback_query(AdminStates.waiting_for_add_photo, F.data == "adm_finish_photos")
+async def finish_add_item_photos_callback(callback: types.CallbackQuery, state: FSMContext):
+    await callback.answer()
+    await finalize_new_product(callback.message.chat.id, callback.from_user.id, state)
+
+@dp.message(AdminStates.waiting_for_add_photo, Command("done"))
+async def finish_add_item_photos_cmd(message: types.Message, state: FSMContext):
+    await finalize_new_product(message.chat.id, message.from_user.id, state)
 
 @dp.callback_query(F.data == "admin_back")
 async def admin_back(callback: types.CallbackQuery):
