@@ -24,7 +24,7 @@ from flask import Flask
 BOT_TOKEN = os.getenv("BOT_TOKEN", "8889115088:AAE9c82-FDe1DoSczwUboBwn5-EtajpfKwY")
 GSHEET_WEBHOOK_URL = os.getenv("GSHEET_WEBHOOK_URL", "").strip()
 ADMIN_ID = 2125409043
-MENU_VERSION = 2
+MENU_VERSION = 3
 RESTART_ID = "release_1"  # Поменяй значение (например на "release_2"), чтобы разослать уведомление об обновлении
 
 bot = Bot(token=BOT_TOKEN)
@@ -41,7 +41,7 @@ TEXTS = {
         "btn_catalog": "🛍 Каталог",
         "btn_cart": "🛒 Кошик",
         "btn_profile": "👤 Профіль",
-        "btn_sizes": "📏 Розміри",
+        "btn_how_to_order": "📦 Як замовити?",
         "btn_reviews": "⭐ Відгуки",
         "btn_manager": "📞 З'вязок з менеджером",
         "btn_admin": "⚙️ Адмін-панель",
@@ -67,7 +67,7 @@ TEXTS = {
         "cart_header": "🛒 <b>Ваш кошик:</b>\n\n",
         "cart_total": "\n💵 <b>Загальна сума:</b> {total} грн",
         "btn_checkout": "✅ Оформити замовлення",
-        "btn_clear_cart": "🗑 Очистити кошик",
+        "btn_clear_cart": "🗑 Очистить кошик",
         "cart_cleared": "🛒 Ваш кошик очищено.",
         "checkout_empty_alert": "Кошик порожній!",
         "checkout_done_alert": "Замовлення успішно відправлено!",
@@ -79,7 +79,15 @@ TEXTS = {
             "👉 Посилання на менеджера: @Armenhik_gang"
         ),
         "btn_write_manager": "✍️ Написати менеджеру",
-        "sizes_text": "📏 Таблиця розмірів:\n\nS, M, L, XL — уточнюйте детальні заміри у менеджера.",
+        "how_to_order_text": (
+            "📦 <b>Як оформити замовлення в DripZone:</b>\n\n"
+            "1️⃣ Обери потрібну річ у <b>🛍 Каталозі</b> та додай її в <b>🛒 Кошик</b>.\n"
+            "2️⃣ Натисни <b>«✅ Оформити замовлення»</b> — менеджер отримає твою заявку та перевірить наявність розміру.\n"
+            "3️⃣ Для підтвердження відправки вноситься <b>мінімальна передоплата за доставку</b>, решту суми ти оплачуєш <b>накладеним платежем</b> при отриманні на Новій Пошті.\n"
+            "4️⃣ Оглядай та приміряй річ <b>одразу на відділенні пошти</b> до оплати посилки.\n\n"
+            "ℹ️ <i>У разі обміну розміру або відмови доставка оплачується отримувачем.</i>\n"
+            "📏 Якщо сумніваєшся у розмірі — напиши менеджеру, підберемо за зростом і вагою!"
+        ),
         "reviews_text": "⭐ Усі реальні відгуки про наш магазин читайте у нашому каналі:",
         "btn_open_reviews": "🔗 Перейти до відгуків",
         "manager_text": "📩 З питань замовлень та наявності звертайтесь до менеджера:",
@@ -105,7 +113,7 @@ TEXTS = {
         "btn_catalog": "🛍 Каталог",
         "btn_cart": "🛒 Корзина",
         "btn_profile": "👤 Профиль",
-        "btn_sizes": "📏 Размеры",
+        "btn_how_to_order": "📦 Как заказать?",
         "btn_reviews": "⭐ Отзывы",
         "btn_manager": "📞 Связь с менеджером",
         "btn_admin": "⚙️ Админ-панель",
@@ -143,7 +151,15 @@ TEXTS = {
             "👉 Ссылка на менеджера: @Armenhik_gang"
         ),
         "btn_write_manager": "✍️ Написать менеджеру",
-        "sizes_text": "📏 Размерная сетка:\n\nS, M, L, XL — уточняйте точные замеры у менеджера.",
+        "how_to_order_text": (
+            "📦 <b>Как оформить заказ в DripZone:</b>\n\n"
+            "1️⃣ Выбери нужную вещь в <b>🛍 Каталоге</b> и добавь её в <b>🛒 Корзину</b>.\n"
+            "2️⃣ Нажми <b>«✅ Оформить заказ»</b> — менеджер получит твою заявку и уточнит наличие размера.\n"
+            "3️⃣ Для подтверждения отправки вносится <b>минимальная предоплата за доставку</b>, остаток суммы ты оплачиваешь <b>наложенным платежом</b> при получении на Новой Почте.\n"
+            "4️⃣ Осматривай и примеряй вещь <b>сразу на отделении почты</b> до оплаты посылки.\n\n"
+            "ℹ️ <i>В случае обмена размера или отказа доставка оплачивается получателем.</i>\n"
+            "📏 Если сомневаешься в размере — напиши менеджеру, подберём по росту и весу!"
+        ),
         "reviews_text": "⭐ Все реальные отзывы о нашем магазине читайте в нашем канале:",
         "btn_open_reviews": "🔗 Перейти к отзывам",
         "manager_text": "📩 По вопросам заказов и наличия обращайтесь к менеджеру:",
@@ -614,7 +630,7 @@ def get_lang_keyboard():
 def get_reply_keyboard(user_id: int, lang: str = "uk"):
     keyboard = [
         [KeyboardButton(text=t(lang, "btn_catalog")), KeyboardButton(text=t(lang, "btn_cart"))],
-        [KeyboardButton(text=t(lang, "btn_profile")), KeyboardButton(text=t(lang, "btn_sizes"))],
+        [KeyboardButton(text=t(lang, "btn_profile")), KeyboardButton(text=t(lang, "btn_how_to_order"))],
         [KeyboardButton(text=t(lang, "btn_reviews")), KeyboardButton(text=t(lang, "btn_manager"))],
     ]
     if user_id == ADMIN_ID:
@@ -838,11 +854,16 @@ async def checkout_cart(callback: types.CallbackQuery):
     await callback.message.edit_text(t(lang, "buyer_order_done"), reply_markup=keyboard, parse_mode="HTML")
     await callback.answer(t(lang, "checkout_done_alert"), show_alert=True)
 
-@dp.message(F.text.in_({TEXTS["uk"]["btn_sizes"], TEXTS["ru"]["btn_sizes"]}))
-async def text_sizes(message: types.Message):
+@dp.message(F.text.in_({TEXTS["uk"]["btn_how_to_order"], TEXTS["ru"]["btn_how_to_order"]}))
+async def text_how_to_order(message: types.Message):
     lang = get_user_lang(message.from_user.id)
     await ensure_fresh_menu(message, lang)
-    await message.answer(t(lang, "sizes_text"))
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=t(lang, "btn_write_manager"), url="https://t.me/Armenhik_gang")]
+        ]
+    )
+    await message.answer(t(lang, "how_to_order_text"), reply_markup=keyboard, parse_mode="HTML")
 
 @dp.message(F.text.in_({TEXTS["uk"]["btn_reviews"], TEXTS["ru"]["btn_reviews"]}))
 async def text_reviews(message: types.Message):
@@ -1124,7 +1145,6 @@ async def admin_delete_single_photo(callback: types.CallbackQuery):
     sync_gsheet({"action": "save_product", "key": item_key, "product": item})
     await callback.answer("✅ Фото видалено!", show_alert=True)
 
-    # Обновим список фото в сообщении
     updated_photos = extract_file_ids(item)
     buttons = []
     for i, _ in enumerate(updated_photos):
