@@ -123,7 +123,7 @@ TEXTS = {
         "cat_hoodies": "🧥 Кофты / Худи",
         "cat_sneakers": "👟 Кроссовки",
         "cat_tshirts": "👕 Футболки",
-        "cat_accessories": "🕶 Аксесуари",
+        "cat_accessories": "🕶 Аксессуары",
         "cat_header_pants": "👖 Штаны в наличии:",
         "cat_header_hoodies": "🧥 Кофты и худи в наличии:",
         "cat_header_sneakers": "👟 Кроссовки в наличии:",
@@ -272,6 +272,7 @@ init_db()
 
 def _post_to_gsheet(payload: dict):
     if not GSHEET_WEBHOOK_URL:
+        print("GSheet POST skipped: GSHEET_WEBHOOK_URL is empty")
         return
     try:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -282,7 +283,8 @@ def _post_to_gsheet(payload: dict):
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
-            resp.read()
+            body = resp.read().decode("utf-8", errors="replace")
+            print(f"GSheet POST ({payload.get('action')}) -> {resp.status}: {body[:200]}")
     except Exception as e:
         print(f"GSheet POST error: {e}")
 
@@ -335,6 +337,7 @@ def load_products_from_gsheet(default_products: dict) -> dict:
                 "file_id": fids[0] if fids else str(row.get("file_id") or ""),
                 "file_ids": fids,
             }
+            print(f"Loaded product '{key}' with {len(fids)} photo(s)")
         if loaded:
             return loaded
 
