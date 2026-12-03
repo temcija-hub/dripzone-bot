@@ -24,8 +24,13 @@ from flask import Flask
 BOT_TOKEN = os.getenv("BOT_TOKEN", "8889115088:AAE9c82-FDe1DoSczwUboBwn5-EtajpfKwY")
 GSHEET_WEBHOOK_URL = os.getenv("GSHEET_WEBHOOK_URL", "").strip()
 ADMIN_ID = 2125409043
-MENU_VERSION = 4
+MENU_VERSION = 5
 RESTART_ID = "release_1"
+
+DEFAULT_SOCIAL_LINKS = [
+    {"title": "✈️ Telegram", "url": "https://t.me/Dripzonshop"},
+    {"title": "🎵 TikTok", "url": "https://www.tiktok.com/@dripzone.streetwe"},
+]
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
@@ -44,7 +49,10 @@ TEXTS = {
         "btn_how_to_order": "📦 Як замовити?",
         "btn_reviews": "⭐ Відгуки",
         "btn_manager": "📞 З'вязок з менеджером",
+        "btn_socials": "🌐 Наші соцмережі",
         "btn_admin": "⚙️ Адмін-панель",
+        "socials_title": "🌐 <b>Наші соцмережі та посилання:</b>",
+        "socials_empty": "Поки що посилань не додано.",
         "cat_title": "Обери категорію товарів:",
         "cat_pants": "👖 Штани",
         "cat_hoodies": "🧥 Кофти / Худі",
@@ -117,7 +125,10 @@ TEXTS = {
         "btn_how_to_order": "📦 Как заказать?",
         "btn_reviews": "⭐ Отзывы",
         "btn_manager": "📞 Связь с менеджером",
+        "btn_socials": "🌐 Наши соцсети",
         "btn_admin": "⚙️ Админ-панель",
+        "socials_title": "🌐 <b>Наши соцсети и ссылки:</b>",
+        "socials_empty": "Пока ссылки не добавлены.",
         "cat_title": "Выбери категорию товаров:",
         "cat_pants": "👖 Штаны",
         "cat_hoodies": "🧥 Кофты / Худи",
@@ -157,7 +168,7 @@ TEXTS = {
             "📦 <b>Как оформить заказ в DripZone:</b>\n\n"
             "1️⃣ Выбери нужную вещь в <b>🛍 Каталоге</b> и добавь её в <b>🛒 Корзину</b>.\n"
             "2️⃣ Нажми <b>«✅ Оформить заказ»</b> — менеджер уточнит наличие нужного размера на складе.\n"
-            "3️⃣ После подтверждения наличия вносится <b>минимальная предоплата за доставку</b> на реквизиты склада, а остаток суммы ты оплачиваешь <b>наложенным платежом</b> при получении на Новой Почте.\n"
+            "3. После подтверждения наличия вносится <b>минимальная предоплата за доставку</b> на реквизиты склада, а остаток суммы ты оплачиваешь <b>наложенным платежом</b> при получении на Новой Почте.\n"
             "4️⃣ Осматривай и примеряй вещь <b>сразу на отделении почты</b> до оплаты посылки.\n\n"
             "ℹ️ <i>Магазин осуществляет подбор и сопровождение заказа, а отправка и расчёт за доставку ведутся напрямую со склада-партнёра. В случае обмена размера или отказа доставка оплачивается получателем.</i>\n"
             "📏 Нужна помощь с размером? Пиши менеджеру — подберём по росту и весу!"
@@ -182,6 +193,32 @@ TEXTS = {
 def t(lang: str, key: str) -> str:
     lang_dict = TEXTS.get(lang, TEXTS["uk"])
     return lang_dict.get(key, TEXTS["uk"].get(key, key))
+
+def normalize_url(raw_url: str) -> str | None:
+    s = (raw_url or "").strip()
+    if not s:
+        return None
+    if s.startswith("@"):
+        username = s[1:].strip()
+        return f"https://t.me/{username}" if username else None
+    if s.startswith("t.me/") or s.startswith("www.") or s.startswith("tiktok.com/"):
+        s = "https://" + s
+    if not (s.startswith("https://") or s.startswith("http://")):
+        return None
+    return s
+
+def normalize_social_links(raw_links) -> list[dict[str, str]]:
+    result: list[dict[str, str]] = []
+    if not isinstance(raw_links, list):
+        return result
+    for entry in raw_links:
+        if not isinstance(entry, dict):
+            continue
+        title = str(entry.get("title") or entry.get("name") or "").strip()
+        url = normalize_url(str(entry.get("url") or entry.get("link") or ""))
+        if title and url:
+            result.append({"title": title, "url": url})
+    return result
 
 def extract_file_ids(item: dict) -> list[str]:
     raw_ids = item.get("file_ids")
@@ -225,6 +262,8 @@ class AdminStates(StatesGroup):
     waiting_for_add_price = State()
     waiting_for_add_desc = State()
     waiting_for_add_photo = State()
+    waiting_for_social_title = State()
+    waiting_for_social_url = State()
 
 def init_db():
     conn = sqlite3.connect("dripzone.db")
@@ -306,6 +345,55 @@ def _get_gsheet_json(query_params: str, timeout: int = 12):
     except Exception as e:
         print(f"GSheet GET error ({query_params}): {e}")
         return None
+
+def _read_local_social_links() -> list[dict[str, str]] | None:
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT value FROM meta WHERE key = 'social_links_json'")
+    row = cursor.fetchone()
+    conn.close()
+    if not row or not row[0]:
+        return None
+    try:
+        parsed = json.loads(row[0])
+        return normalize_social_links(parsed)
+    except Exception:
+        return None
+
+def _write_local_social_links(links: list[dict[str, str]]):
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO meta (key, value) VALUES ('social_links_json', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (json.dumps(links, ensure_ascii=False),),
+    )
+    conn.commit()
+    conn.close()
+
+def load_social_links() -> list[dict[str, str]]:
+    local_links = _read_local_social_links()
+    if local_links is not None:
+        return local_links
+
+    parsed = _get_gsheet_json("action=get_social_links", timeout=10)
+    if isinstance(parsed, dict) and "links" in parsed:
+        remote_links = normalize_social_links(parsed.get("links"))
+        if remote_links:
+            _write_local_social_links(remote_links)
+            return remote_links
+
+    defaults = normalize_social_links(DEFAULT_SOCIAL_LINKS)
+    _write_local_social_links(defaults)
+    sync_gsheet({"action": "save_social_links", "links": defaults})
+    return defaults
+
+def save_social_links(links: list[dict[str, str]]):
+    cleaned = normalize_social_links(links)
+    SOCIAL_LINKS.clear()
+    SOCIAL_LINKS.extend(cleaned)
+    _write_local_social_links(cleaned)
+    sync_gsheet({"action": "save_social_links", "links": cleaned})
 
 def load_products_from_gsheet(default_products: dict) -> dict:
     fallback = {k: dict(v) for k, v in default_products.items()}
@@ -621,6 +709,7 @@ DEFAULT_PRODUCTS = {
 }
 
 PRODUCTS = load_products_from_gsheet(DEFAULT_PRODUCTS)
+SOCIAL_LINKS = load_social_links()
 
 def get_lang_keyboard():
     return InlineKeyboardMarkup(
@@ -637,10 +726,56 @@ def get_reply_keyboard(user_id: int, lang: str = "uk"):
         [KeyboardButton(text=t(lang, "btn_catalog")), KeyboardButton(text=t(lang, "btn_cart"))],
         [KeyboardButton(text=t(lang, "btn_profile")), KeyboardButton(text=t(lang, "btn_how_to_order"))],
         [KeyboardButton(text=t(lang, "btn_reviews")), KeyboardButton(text=t(lang, "btn_manager"))],
+        [KeyboardButton(text=t(lang, "btn_socials"))],
     ]
     if user_id == ADMIN_ID:
         keyboard.append([KeyboardButton(text=t(lang, "btn_admin"))])
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
+
+def get_socials_keyboard() -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for entry in SOCIAL_LINKS:
+        rows.append([InlineKeyboardButton(text=entry["title"], url=entry["url"])])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+def get_admin_main_keyboard(lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
+            [InlineKeyboardButton(text="📝 Редагувати / Додати товари", callback_data="admin_edit_menu")],
+            [InlineKeyboardButton(text="🌐 Керувати соцмережами", callback_data="admin_socials_menu")],
+            [InlineKeyboardButton(text=t(lang, "btn_back_home"), callback_data="back_home")],
+        ]
+    )
+
+def get_admin_socials_keyboard() -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton(text="➕ Додати посилання", callback_data="adm_social_add")],
+    ]
+    if SOCIAL_LINKS:
+        rows.append([InlineKeyboardButton(text="🗑 Видалити посилання", callback_data="adm_social_del_menu")])
+    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+def get_admin_socials_delete_keyboard() -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, entry in enumerate(SOCIAL_LINKS):
+        rows.append([
+            InlineKeyboardButton(
+                text=f"❌ {entry['title']}",
+                callback_data=f"adm_social_del_{idx}",
+            )
+        ])
+    rows.append([InlineKeyboardButton(text="⬅️ Назад до соцмереж", callback_data="admin_socials_menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+def format_admin_socials_text() -> str:
+    if not SOCIAL_LINKS:
+        return "🌐 <b>Керування соцмережами:</b>\n\nСписок посилань наразі порожній."
+    lines = ["🌐 <b>Поточні посилання у меню:</b>\n"]
+    for idx, entry in enumerate(SOCIAL_LINKS, start=1):
+        lines.append(f"{idx}. <b>{entry['title']}</b> — {entry['url']}")
+    return "\n".join(lines)
 
 def get_catalog_keyboard(lang: str):
     return InlineKeyboardMarkup(
@@ -794,6 +929,19 @@ async def text_cart(message: types.Message):
     await ensure_fresh_menu(message, lang)
     await send_cart(message.chat.id, message.from_user.id, lang)
 
+@dp.message(F.text.in_({TEXTS["uk"]["btn_socials"], TEXTS["ru"]["btn_socials"]}))
+async def text_socials(message: types.Message):
+    lang = get_user_lang(message.from_user.id)
+    await ensure_fresh_menu(message, lang)
+    if not SOCIAL_LINKS:
+        await message.answer(t(lang, "socials_empty"))
+        return
+    await message.answer(
+        t(lang, "socials_title"),
+        reply_markup=get_socials_keyboard(),
+        parse_mode="HTML",
+    )
+
 @dp.callback_query(F.data == "clear_cart")
 async def clear_cart(callback: types.CallbackQuery):
     lang = get_user_lang(callback.from_user.id)
@@ -898,14 +1046,123 @@ async def text_admin(message: types.Message):
         return
     lang = get_user_lang(message.from_user.id)
     await ensure_fresh_menu(message, lang)
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
-            [InlineKeyboardButton(text="📝 Редагувати / Додати товари", callback_data="admin_edit_menu")],
-            [InlineKeyboardButton(text=t(lang, "btn_back_home"), callback_data="back_home")],
-        ]
+    await message.answer("⚙️ Панель адміністратора DripZone:", reply_markup=get_admin_main_keyboard(lang))
+
+@dp.callback_query(F.data == "admin_socials_menu")
+async def admin_socials_menu(callback: types.CallbackQuery, state: FSMContext):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    await state.clear()
+    await callback.message.edit_text(
+        format_admin_socials_text(),
+        reply_markup=get_admin_socials_keyboard(),
+        parse_mode="HTML",
     )
-    await message.answer("⚙️ Панель адміністратора DripZone:", reply_markup=keyboard)
+    await callback.answer()
+
+@dp.callback_query(F.data == "adm_social_add")
+async def admin_social_add_start(callback: types.CallbackQuery, state: FSMContext):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    await callback.message.answer(
+        "Введи назву кнопки для соцмережі або сайту (наприклад: <code>🌐 Сайт</code> або <code>📸 Instagram</code>):",
+        parse_mode="HTML",
+    )
+    await state.set_state(AdminStates.waiting_for_social_title)
+    await callback.answer()
+
+@dp.message(AdminStates.waiting_for_social_title)
+async def admin_social_save_title(message: types.Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
+    title = (message.text or "").strip()
+    if not title:
+        await message.answer("⚠️ Назва не може бути порожньою. Введи назву кнопки:")
+        return
+    await state.update_data(new_social_title=title)
+    await message.answer(
+        "Тепер надішли посилання (наприклад: <code>https://dripzone11.netlify.app/</code> або <code>@username</code>):",
+        parse_mode="HTML",
+    )
+    await state.set_state(AdminStates.waiting_for_social_url)
+
+@dp.message(AdminStates.waiting_for_social_url)
+async def admin_social_save_url(message: types.Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
+    clean_url = normalize_url(message.text or "")
+    if not clean_url:
+        await message.answer(
+            "⚠️ Некоректне посилання. Надішли валідну адресу з <code>https://</code>, <code>t.me/</code> або <code>@username</code>:",
+            parse_mode="HTML",
+        )
+        return
+
+    data = await state.get_data()
+    title = str(data.get("new_social_title") or "").strip()
+    updated = list(SOCIAL_LINKS)
+    updated.append({"title": title, "url": clean_url})
+    save_social_links(updated)
+
+    await state.clear()
+    lang = get_user_lang(message.from_user.id)
+    await message.answer(
+        f"✅ Додано посилання <b>{title}</b> ({clean_url}).",
+        reply_markup=get_reply_keyboard(message.from_user.id, lang),
+        parse_mode="HTML",
+    )
+    await message.answer(
+        format_admin_socials_text(),
+        reply_markup=get_admin_socials_keyboard(),
+        parse_mode="HTML",
+    )
+
+@dp.callback_query(F.data == "adm_social_del_menu")
+async def admin_social_delete_menu(callback: types.CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    if not SOCIAL_LINKS:
+        await callback.answer("Список посилань порожній.", show_alert=True)
+        return
+    await callback.message.edit_text(
+        "🗑 <b>Обери посилання, яке потрібно видалити:</b>",
+        reply_markup=get_admin_socials_delete_keyboard(),
+        parse_mode="HTML",
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("adm_social_del_"))
+async def admin_social_delete_item(callback: types.CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    raw_idx = callback.data.removeprefix("adm_social_del_")
+    try:
+        idx = int(raw_idx)
+    except ValueError:
+        await callback.answer("Помилка індексу.", show_alert=True)
+        return
+
+    if idx < 0 or idx >= len(SOCIAL_LINKS):
+        await callback.answer("Посилання вже видалено.", show_alert=True)
+        return
+
+    removed = SOCIAL_LINKS[idx]
+    updated = [item for i, item in enumerate(SOCIAL_LINKS) if i != idx]
+    save_social_links(updated)
+
+    await callback.answer(f"✅ Видалено: {removed['title']}", show_alert=True)
+    if updated:
+        await callback.message.edit_text(
+            "🗑 <b>Обери посилання, яке потрібно видалити:</b>",
+            reply_markup=get_admin_socials_delete_keyboard(),
+            parse_mode="HTML",
+        )
+    else:
+        await callback.message.edit_text(
+            format_admin_socials_text(),
+            reply_markup=get_admin_socials_keyboard(),
+            parse_mode="HTML",
+        )
 
 @dp.callback_query(F.data.startswith("cat_"))
 async def show_category_items(callback: types.CallbackQuery):
@@ -1408,14 +1665,7 @@ async def admin_back(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         return
     lang = get_user_lang(callback.from_user.id)
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
-            [InlineKeyboardButton(text="📝 Редагувати / Додати товари", callback_data="admin_edit_menu")],
-            [InlineKeyboardButton(text=t(lang, "btn_back_home"), callback_data="back_home")],
-        ]
-    )
-    await callback.message.edit_text("⚙️ Панель адміністратора DripZone:", reply_markup=keyboard)
+    await callback.message.edit_text("⚙️ Панель адміністратора DripZone:", reply_markup=get_admin_main_keyboard(lang))
     await callback.answer()
 
 async def main():
