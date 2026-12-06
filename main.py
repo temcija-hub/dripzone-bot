@@ -433,12 +433,7 @@ def load_products_from_gsheet(default_products: dict) -> dict:
                 "file_ids": fids,
             }
             print(f"Loaded product '{key}' with {len(fids)} photo(s)")
-        if loaded:
-            return loaded
-
-        for key, item in fallback.items():
-            _post_to_gsheet({"action": "save_product", "key": key, "product": item})
-        return fallback
+        return loaded
 
     return fallback
 
@@ -645,75 +640,7 @@ def self_ping():
             pass
         time.sleep(240)
 
-DEFAULT_PRODUCTS = {
-    "dior": {
-        "name": "Зіпка Dior",
-        "price": "1950 грн",
-        "category": "hoodies",
-        "desc": (
-            "<b>🏷 DIOR</b>\n"
-            "💵 Ціна: 1950 грн\n"
-            "📏 <b>Розміри:</b>\n"
-            "• S: Довжина виробу: 67 см | Плече + рукав: 75 см | Обхват грудей: 53 см\n"
-            "• M: Довжина виробу: 69 см | Плече + рукав: 80 см | Обхват грудей: 55 см\n\n"
-            "📝 <b>Опис:</b> Матеріал: трьох нить ✅\n"
-            "Якість 1:1 оригінал ✅\n\n"
-            "Доставка 1-2 дні 📦"
-        ),
-        "file_id": "AgACAgIAAxkBAAIPLmrt4vNwRc8m2iQfw_-W3NKl0vGtAAI_HmsbmmpxSwABU2C581C6tgEAAwIAA3kAAz0E",
-        "file_ids": ["AgACAgIAAxkBAAIPLmrt4vNwRc8m2iQfw_-W3NKl0vGtAAI_HmsbmmpxSwABU2C581C6tgEAAwIAA3kAAz0E"],
-    },
-    "essentials": {
-        "name": "Худі Essentials",
-        "price": "1950 грн",
-        "category": "hoodies",
-        "desc": (
-            "<b>🏷 Essentials</b>\n"
-            "💵 Ціна: 1950 грн\n"
-            "📏 <b>Розміри:</b>\n"
-            "• S: Довжина: 68.5 см | Ширина (напівобхват): 49 см | Плечі: 42 см | Рукав: 23.5 см\n\n"
-            "📝 <b>Опис:</b> Матеріал: трьох нить ✅\n"
-            "Якість 1:1 оригінал ✅\n\n"
-            "Доставка 1-2 дні 📦"
-        ),
-        "file_id": "AgACAgIAAxkBAAIPEmrt4K9Wy_kOTZyJGzwXufHjDx54AAIvHmsbmmpxS9Zd79PH6rmxAQADAgADeQADPQQ",
-        "file_ids": ["AgACAgIAAxkBAAIPEmrt4K9Wy_kOTZyJGzwXufHjDx54AAIvHmsbmmpxS9Zd79PH6rmxAQADAgADeQADPQQ"],
-    },
-    "hellstar": {
-        "name": "Худі Hellstar",
-        "price": "2000 грн",
-        "category": "hoodies",
-        "desc": (
-            "<b>🏷 Hellstar</b>\n"
-            "💵 Ціна: 2000 грн\n"
-            "📏 <b>Розміри:</b>\n"
-            "• S: Плечі: 43 см | Грудь (полуобхват): 40 см | Рукав: 59 см | Длина: 67 см\n"
-            "• M: Плечі: 45 см | Грудь (полуобхват): 42 см | Рукав: 60 см | Длина: 69 см\n\n"
-            "📝 <b>Опис:</b> Матеріал: Бавовна ✅\n"
-            "Якість 1:1 оригінал ✅\n\n"
-            "Доставка 1-2 дні 📦"
-        ),
-        "file_id": "AgACAgIAAxkBAAIOz2rt3I9WAu30D6tgMDQkv35o4LQeAAIXHmsbmmpxS5SavIyPLdFbAQADAgADeQADPQQ",
-        "file_ids": ["AgACAgIAAxkBAAIOz2rt3I9WAu30D6tgMDQkv35o4LQeAAIXHmsbmmpxS5SavIyPLdFbAQADAgADeQADPQQ"],
-    },
-    "gallery": {
-        "name": "Штани Gallery Dept",
-        "price": "2000 грн",
-        "category": "pants",
-        "desc": (
-            "<b>🏷 GALLERY DEPT</b>\n"
-            "💵 Ціна: 2000 грн\n"
-            "📏 <b>Розміри:</b>\n"
-            "• S: Ширина (полупояс): 38 см | Длина: 98 см\n"
-            "• M: Ширина (полупояс): 41 см | Длина: 101 см\n\n"
-            "📝 <b>Опис:</b> Материал: хлопок ✅\n"
-            "Качество 1:1 оригинал ✅\n\n"
-            "Доставка 1-2 дня 📦"
-        ),
-        "file_id": "AgACAgIAAxkBAAINb2rtqdbMGQ1-UvEupvHTyQboacu4AAIRHmsbtDlwS2jgzwyjxRmzAQADAgADeQADPQQ",
-        "file_ids": ["AgACAgIAAxkBAAINb2rtqdbMGQ1-UvEupvHTyQboacu4AAIRHmsbtDlwS2jgzwyjxRmzAQADAgADeQADPQQ"],
-    },
-}
+DEFAULT_PRODUCTS = {}
 
 PRODUCTS = load_products_from_gsheet(DEFAULT_PRODUCTS)
 SOCIAL_LINKS = load_social_links()
