@@ -74,6 +74,9 @@ TEXTS = {
         "btn_back_catalog": "⬅️ До каталогу",
         "btn_back_home": "⬅️ Головне меню",
         "btn_buy": "🛒 Купити (Додати в кошик)",
+        "choose_size": "📏 <b>Оберіть розмір для «{name}»:</b>",
+        "size_label": "Розмір",
+        "btn_cancel_size": "⬅️ Назад до товару",
         "item_not_found": "Товар не знайдено!",
         "added_to_cart": "✅ Товар «{name}» додано до кошика!",
         "cart_empty": "🛒 Ваш кошик наразі порожній.",
@@ -152,6 +155,9 @@ TEXTS = {
         "btn_back_catalog": "⬅️ В каталог",
         "btn_back_home": "⬅️ Главное меню",
         "btn_buy": "🛒 Купить (Добавить в корзину)",
+        "choose_size": "📏 <b>Выберите размер для «{name}»:</b>",
+        "size_label": "Размер",
+        "btn_cancel_size": "⬅️ Назад к товару",
         "item_not_found": "Товар не найден!",
         "added_to_cart": "✅ Товар «{name}» добавлен в корзину!",
         "cart_empty": "🛒 Ваша корзина пока пуста.",
@@ -200,6 +206,60 @@ TEXTS = {
 def t(lang: str, key: str) -> str:
     lang_dict = TEXTS.get(lang, TEXTS["uk"])
     return lang_dict.get(key, TEXTS["uk"].get(key, key))
+
+def extract_sizes_from_desc(desc: str) -> list[str]:
+    """Автоматически извлекает размеры (S, M, L, XL, 41, 42 и т.д.) из текста описания."""
+    if not desc:
+        return []
+
+    clean_text = re.sub(r"<[^>]+>", " ", desc)
+    sizes: list[str] = []
+
+    def add_size(raw: str):
+        val = raw.strip().upper()
+        if val in ("ONE SIZE", "ONESIZE"):
+            val = "OS"
+        if val and val not in sizes:
+            sizes.append(val)
+
+    # 1. Ищем строки вида "• S:", "- M:", "L:", "42:" в начале строки или после маркера
+    for line in clean_text.splitlines():
+        m = re.match(
+            r"^\s*[•\-\*▪▫🔹🔸]?\s*(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|OS|ONE\s*SIZE|\d{2}(?:[.,]5)?)\s*[:\-–—]",
+            line,
+            re.IGNORECASE,
+        )
+        if m:
+            add_size(m.group(1))
+
+    if sizes:
+        return sizes
+
+    # 2. Ищем строку после слова "Розміри" / "Размеры" / "Розмір" / "Размер"
+    header_match = re.search(
+        r"(?:розмір(?:и)?|размер(?:ы)?)\s*[:\-–—]?\s*([^\n]+)",
+        clean_text,
+        re.IGNORECASE,
+    )
+    if header_match:
+        tail = header_match.group(1)
+        range_match = re.search(r"\b(3[5-9]|4[0-7])\s*[-–—]\s*(3[5-9]|4[0-7])\b", tail)
+        if range_match:
+            start_n, end_n = int(range_match.group(1)), int(range_match.group(2))
+            if start_n <= end_n and (end_n - start_n) <= 12:
+                for n in range(start_n, end_n + 1):
+                    add_size(str(n))
+                return sizes
+
+        tokens = re.findall(
+            r"\b(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|OS|3[5-9]|4[0-7]|2[6-9]|3[0-4])\b",
+            tail,
+            re.IGNORECASE,
+        )
+        for tok in tokens:
+            add_size(tok)
+
+    return sizes
 
 def normalize_url(raw_url: str) -> str | None:
     s = (raw_url or "").strip()
@@ -427,7 +487,7 @@ def load_products_from_gsheet(default_products: dict) -> dict:
             loaded[key] = {
                 "name": str(row.get("name") or ""),
                 "price": str(row.get("price") or ""),
-                "category": str(row.get("category") or ""),
+                "category": str(row.get("category") or "").strip().lower(),
                 "desc": str(row.get("desc") or ""),
                 "file_id": fids[0] if fids else str(row.get("file_id") or ""),
                 "file_ids": fids,
@@ -722,6 +782,27 @@ def get_catalog_keyboard(lang: str):
             [InlineKeyboardButton(text=t(lang, "cat_accessories"), callback_data="cat_accessories")],
         ]
     )
+
+def get_product_keyboard(item_key: str, lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=t(lang, "btn_buy"), callback_data=f"buy_{item_key}")],
+            [InlineKeyboardButton(text=t(lang, "btn_back_catalog"), callback_data="back_catalog")],
+        ]
+    )
+
+def get_size_selection_keyboard(item_key: str, sizes: list[str], lang: str) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for sz in sizes:
+        row.append(InlineKeyboardButton(text=f"📏 {sz}", callback_data=f"buysz_{item_key}_{sz}"))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton(text=t(lang, "btn_cancel_size"), callback_data=f"cancel_sz_{item_key}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def get_finish_photos_keyboard(callback_data: str = "adm_finish_photos", label: str = "✅ Готово (Зберегти товар)"):
     return InlineKeyboardMarkup(
@@ -1106,7 +1187,7 @@ async def show_category_items(callback: types.CallbackQuery):
 
     items_buttons = []
     for key, item in PRODUCTS.items():
-        if item.get("category") == cat:
+        if str(item.get("category") or "").strip().lower() == cat:
             items_buttons.append([InlineKeyboardButton(text=f"{item['name']} ({item['price']})", callback_data=f"item_{key}")])
 
     items_buttons.append([InlineKeyboardButton(text=t(lang, "btn_back_cats"), callback_data="back_catalog")])
@@ -1134,19 +1215,14 @@ async def back_to_catalog(callback: types.CallbackQuery):
 @dp.callback_query(F.data.startswith("item_"))
 async def show_product(callback: types.CallbackQuery):
     lang = get_user_lang(callback.from_user.id)
-    item_key = callback.data.split("_")[1]
+    item_key = callback.data.removeprefix("item_")
     item = PRODUCTS.get(item_key)
 
     if not item:
         await callback.answer(t(lang, "item_not_found"), show_alert=True)
         return
 
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=t(lang, "btn_buy"), callback_data=f"buy_{item_key}")],
-            [InlineKeyboardButton(text=t(lang, "btn_back_catalog"), callback_data="back_catalog")],
-        ]
-    )
+    keyboard = get_product_keyboard(item_key, lang)
 
     try:
         await callback.message.delete()
@@ -1175,12 +1251,26 @@ async def show_product(callback: types.CallbackQuery):
 @dp.callback_query(F.data.startswith("buy_"))
 async def process_buy(callback: types.CallbackQuery):
     lang = get_user_lang(callback.from_user.id)
-    item_key = callback.data.split("_")[1]
+    item_key = callback.data.removeprefix("buy_")
     item = PRODUCTS.get(item_key)
     user_id = callback.from_user.id
 
     if not item:
         await callback.answer(t(lang, "item_not_found"), show_alert=True)
+        return
+
+    sizes = extract_sizes_from_desc(item.get("desc", ""))
+    if sizes:
+        size_kb = get_size_selection_keyboard(item_key, sizes, lang)
+        try:
+            await callback.message.edit_reply_markup(reply_markup=size_kb)
+        except Exception:
+            await callback.message.answer(
+                t(lang, "choose_size").format(name=item["name"]),
+                reply_markup=size_kb,
+                parse_mode="HTML",
+            )
+        await callback.answer()
         return
 
     conn = sqlite3.connect("dripzone.db")
@@ -1193,6 +1283,51 @@ async def process_buy(callback: types.CallbackQuery):
     conn.close()
 
     await callback.answer(t(lang, "added_to_cart").format(name=item["name"]), show_alert=True)
+
+@dp.callback_query(F.data.startswith("buysz_"))
+async def process_buy_with_size(callback: types.CallbackQuery):
+    lang = get_user_lang(callback.from_user.id)
+    rest = callback.data.removeprefix("buysz_")
+    try:
+        item_key, chosen_size = rest.rsplit("_", 1)
+    except ValueError:
+        await callback.answer(t(lang, "item_not_found"), show_alert=True)
+        return
+
+    item = PRODUCTS.get(item_key)
+    user_id = callback.from_user.id
+
+    if not item:
+        await callback.answer(t(lang, "item_not_found"), show_alert=True)
+        return
+
+    full_item_name = f"{item['name']} [{t(lang, 'size_label')}: {chosen_size}]"
+
+    conn = sqlite3.connect("dripzone.db")
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO cart (user_id, item_key, item_name, item_price) VALUES (?, ?, ?, ?)",
+        (user_id, item_key, full_item_name, item["price"]),
+    )
+    conn.commit()
+    conn.close()
+
+    try:
+        await callback.message.edit_reply_markup(reply_markup=get_product_keyboard(item_key, lang))
+    except Exception:
+        pass
+
+    await callback.answer(t(lang, "added_to_cart").format(name=full_item_name), show_alert=True)
+
+@dp.callback_query(F.data.startswith("cancel_sz_"))
+async def cancel_size_selection(callback: types.CallbackQuery):
+    lang = get_user_lang(callback.from_user.id)
+    item_key = callback.data.removeprefix("cancel_sz_")
+    try:
+        await callback.message.edit_reply_markup(reply_markup=get_product_keyboard(item_key, lang))
+    except Exception:
+        pass
+    await callback.answer()
 
 @dp.callback_query(F.data == "back_home")
 async def back_home(callback: types.CallbackQuery):
@@ -1254,7 +1389,7 @@ async def admin_edit_menu(callback: types.CallbackQuery):
 async def admin_delete_item(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         return
-    item_key = callback.data.split("_")[2]
+    item_key = callback.data.removeprefix("adm_del_")
     if item_key in PRODUCTS:
         del PRODUCTS[item_key]
         sync_gsheet({"action": "delete_product", "key": item_key})
@@ -1268,13 +1403,15 @@ async def admin_delete_item(callback: types.CallbackQuery):
 async def admin_edit_item_menu(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         return
-    item_key = callback.data.split("_")[2]
+    item_key = callback.data.removeprefix("adm_edit_")
     item = PRODUCTS.get(item_key)
     if not item:
         await callback.answer("Товар не знайдено.", show_alert=True)
         return
 
     photos_count = len(extract_file_ids(item))
+    detected_sizes = extract_sizes_from_desc(item.get("desc", ""))
+    sizes_preview = ", ".join(detected_sizes) if detected_sizes else "не знайдено"
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="💵 Змінити ціну", callback_data=f"set_price_{item_key}")],
@@ -1284,7 +1421,9 @@ async def admin_edit_item_menu(callback: types.CallbackQuery):
         ]
     )
     await callback.message.edit_text(
-        f"Редагування товару: <b>{item['name']}</b>\n📸 Фото: <b>{photos_count}</b>",
+        f"Редагування товару: <b>{item['name']}</b>\n"
+        f"📸 Фото: <b>{photos_count}</b>\n"
+        f"📏 Розпізнані розміри: <b>{sizes_preview}</b>",
         reply_markup=keyboard,
         parse_mode="HTML",
     )
@@ -1441,7 +1580,7 @@ async def finish_edit_photos_cmd(message: types.Message, state: FSMContext):
 async def start_change_price(callback: types.CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
         return
-    item_key = callback.data.split("_")[2]
+    item_key = callback.data.removeprefix("set_price_")
     await state.update_data(editing_key=item_key)
     await callback.message.answer("Введи нову ціну (наприклад: <code>2100 грн</code>):", parse_mode="HTML")
     await state.set_state(AdminStates.waiting_for_new_price)
@@ -1466,7 +1605,7 @@ async def save_new_price(message: types.Message, state: FSMContext):
 async def start_change_desc(callback: types.CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
         return
-    item_key = callback.data.split("_")[2]
+    item_key = callback.data.removeprefix("set_desc_")
     await state.update_data(editing_key=item_key)
     await callback.message.answer("Введи новий повний опис та розміри для товару:", parse_mode="HTML")
     await state.set_state(AdminStates.waiting_for_new_desc)
@@ -1483,7 +1622,9 @@ async def save_new_desc(message: types.Message, state: FSMContext):
     if key in PRODUCTS:
         PRODUCTS[key]["desc"] = new_desc
         sync_gsheet({"action": "save_product", "key": key, "product": PRODUCTS[key]})
-        await message.answer("✅ Опис та розміри успішно оновлено!", parse_mode="HTML")
+        detected = extract_sizes_from_desc(new_desc)
+        sizes_info = f"\n📏 Розпізнані розміри для кнопок: <b>{', '.join(detected)}</b>" if detected else ""
+        await message.answer(f"✅ Опис та розміри успішно оновлено!{sizes_info}", parse_mode="HTML")
 
     await state.clear()
 
@@ -1533,11 +1674,19 @@ async def add_item_price(message: types.Message, state: FSMContext):
 
 @dp.message(AdminStates.waiting_for_add_desc)
 async def add_item_desc(message: types.Message, state: FSMContext):
-    await state.update_data(new_desc=message.text, new_photo_ids=[])
+    desc_text = message.text or ""
+    detected = extract_sizes_from_desc(desc_text)
+    sizes_hint = (
+        f"\n📏 Автоматично розпізнані розміри: <b>{', '.join(detected)}</b>"
+        if detected
+        else "\nℹ️ Розміри не знайдено (кнопка «Купити» додаватиме товар без вибору розміру)."
+    )
+    await state.update_data(new_desc=desc_text, new_photo_ids=[])
     await message.answer(
-        "Надішли одне або кілька фото товару (можна по черзі або альбомом).\n"
-        "Коли закінчиш — натисни кнопку нижче або надішли /done:",
+        f"Надішли одне або кілька фото товару (можна по черзі або альбомом).\n"
+        f"Коли закінчиш — натисни кнопку нижче або надішли /done:{sizes_hint}",
         reply_markup=get_finish_photos_keyboard(),
+        parse_mode="HTML",
     )
     await state.set_state(AdminStates.waiting_for_add_photo)
 
